@@ -1,7 +1,7 @@
 const directions=[[0,-1],[-1,0],[1,0],[0,1]]
 const groundUse={bakery:'service',cafe:'terrace',flowers:'garden',book:'terrace',home:'garden'}
 
-export function planSiteUse({width,depth},plan,details,entries,{extra=true}={}) {
+export function planSiteUse({width,depth},plan,details,entries,{extra=true,composed=false,edits={}}={}) {
   const {houses,streets,approaches,gardens,outsideStair,skybridge}=plan
   const land=new Uint8Array(width*depth)
   const plots=[], paths=new Set()
@@ -55,7 +55,7 @@ export function planSiteUse({width,depth},plan,details,entries,{extra=true}={}) 
     }
     return endpoint!==undefined
   }
-  for(const {x,z,w,reverse} of entries) {
+  for(const {x,z,w,reverse} of entries.flatMap(entry=>[entry,...(entry.service?[entry.service]:[])])) {
     const openings=Array.from({length:w-1},(_,offset)=>x+offset)
     openings.sort((a,b)=>Math.abs(a-x-(w-2)/2)-Math.abs(b-x-(w-2)/2))
     if(connect(openings.map(x=>({x,z:reverse?z:z-1})),true)) continue
@@ -69,6 +69,7 @@ export function planSiteUse({width,depth},plan,details,entries,{extra=true}={}) 
 
   function allocate(kind,entry,house,nearby=false) {
     const sizes=kind==='service'||kind==='platform'?[[8,4],[6,3],[4,3]]
+      :kind==='fountain'?[[5,5],[4,4]]:kind==='lights'?[[2,2]]:kind==='tree'?[[5,6],[4,4]]:kind==='bookStand'?[[5,4],[4,3]]
       :nearby?[[7,5],[5,4],[4,3],[3,3]]:[[10,7],[7,5],[5,4],[4,3]]
     let best, bestScore=-Infinity
     for(const [w,d] of sizes) for(const [a,b] of [[w,d],[d,w]]) {
@@ -99,9 +100,23 @@ export function planSiteUse({width,depth},plan,details,entries,{extra=true}={}) 
       connect(access,false)
     }
   }
-  if(extra) entries.forEach((entry,i)=>{
+  entries.forEach((entry,i)=>{
     const house=houses[i]
-    allocate(entry.use??groundUse[house.type]??'garden',entry,house.id,true)
+    const manual=edits[house.id]?.site??{}
+    const kind=composed&&house.type==='book'?'bookStand':entry.use??groundUse[house.type]??'garden'
+    for(const [plot,request] of Object.entries(manual)) if(request) {
+      const {bounds}=house
+      const anchors={
+        back:{x:bounds.x0,z:house.reverse?bounds.z0-1:bounds.z1,w:bounds.x1-bounds.x0},
+        left:{x:bounds.x0-3,z:entry.z,w:1},
+        right:{x:bounds.x1+2,z:entry.z,w:1}
+      }
+      allocate(plot,anchors[request.location]??entry,house.id)
+    }
+    if(extra&&manual[kind]===undefined) {
+      const anchor=kind==='service'&&entry.service?entry.service:entry
+      allocate(kind,anchor,house.id,true)
+    }
   })
   // Broad gaps behind or between buildings get a second use even when there is no front yard.
   if(extra&&width*depth>=576) for(let i=0;i<(width*depth>=1600?2:1);i++) {
@@ -116,6 +131,10 @@ const uses={
   terrace:['Обставьте открытую террасу','darkTan'],
   plaza:['Обустройте площадку перед входом','gray'],
   courtyard:['Соберите скамейки во дворе','darkTan'],
+  fountain:['Соберите фонтан с каменной чашей','gray'],
+  lights:['Соберите фонарь у дорожки','gray'],
+  tree:['Посадите дерево','olive'],
+  bookStand:['Выставьте книги у входа','darkTan'],
   exhibit:['Поставьте уличный экспонат','gray'],
   platform:['Разметьте платформу ожидания','gray'],
   service:['Разметьте служебную площадку','dark']
@@ -182,7 +201,31 @@ export function buildSiteUse(a,plots,design={}) {
   for(const {x0:x,z0:z,x1,z1,kind} of plots) {
     const w=x1-x,d=z1-z
     a.step(uses[kind][0])
-    if(kind==='garden'&&design.exteriorDetail) {
+    if(kind==='fountain') {
+      a.put('plate',x,3,z,4,4,'dark')
+      for(const dz of [0,3]) a.put('tile',x,4,z+dz,4,1,'gray')
+      for(const dx of [0,3]) a.put('tile',x+dx,4,z+1,1,2,'gray')
+      a.add('4032a',x+1,4,z+1,'glassBlue')
+      a.add('3062b',x+1,5,z+1,'glass')
+      a.add('4740',x+1,8,z+1,'gray')
+    } else if(kind==='lights') {
+      a.put('plate',x,3,z,2,2,'dark')
+      for(let height=4;height<=13;height+=3) a.add('3062b',x,height,z,'black')
+      a.add('3062b',x,16,z,'glass')
+      a.add('54200',x,19,z,'black')
+    } else if(kind==='tree') {
+      a.add('3471',x,3,z,'leafGreen')
+    } else if(kind==='bookStand') {
+      a.put('plate',x,3,z,4,2,'brown')
+      a.strip('brick',x,4,z,4,'darkTan')
+      a.put('plate',x,7,z,4,1,'brown')
+      for(const [i,color] of ['green','blue','darkRed','tan'].entries()) {
+        a.put('plate',x+i,8,z,1,1,color)
+        a.put('tile',x+i,9,z,1,1,color)
+      }
+      a.put('brick',x,4,z+1,4,1,'brown')
+      a.put('tile',x,7,z+1,4,1,'tan')
+    } else if(kind==='garden'&&design.exteriorDetail) {
       gardenCourt(a,{x0:x,z0:z,x1,z1},design.garden)
     } else if(kind==='garden') {
       for(let aX=x;aX+1<x1;aX+=2) {

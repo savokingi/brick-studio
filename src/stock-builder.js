@@ -246,44 +246,49 @@ export function buildOwnedScene(options,variant) {
   const plan=variant.design.ownedPlan
   const {x0,x1,z0,z1}=plan.bounds??{}
   if(![x0,x1,z0,z1,plan.roofY].every(Number.isInteger)||x0<0||z0<0||x1<=x0||z1<=z0||
-    x1>options.width||z1>options.depth||!Array.isArray(plan.groups)||plan.groups.length>64) {
+    x1>options.width||z1>options.depth||!Array.isArray(plan.groups)||plan.groups.length>96||
+    plan.floors!==undefined&&(plan.floors!==2||!Number.isInteger(plan.floorY)||plan.floorY<=0||plan.floorY>=plan.roofY)) {
     throw Error('Некорректная схема постройки из коллекции.')
   }
   const a=createAssembly(options)
-  const house={id:'house-1',label:'Постройка',bounds:plan.bounds,type:options.type,style:options.style,floors:1,roof:plan.roof,stairs:[],colorIndex:0}
+  const house={id:'house-1',label:'Постройка',bounds:plan.bounds,type:options.type,style:options.style,floors:plan.floors??1,roof:plan.roof,stairs:[],colorIndex:0}
   a.addModule('ground','Основание и стены',0)
   let module='ground'
-  const objects=[]
+  const stages=plan.floors===2?['ground','upper','roof']:['ground','roof']
+  const objects=Array.from({length:house.floors},()=>[])
   for(const group of plan.groups) {
-    if(!['ground','roof'].includes(group.module)||module==='roof'&&group.module==='ground'||
-      !['site','interior','wall','roof'].includes(group.role)||!Array.isArray(group.parts)||group.parts.length>600) {
+    if(!stages.includes(group.module)||stages.indexOf(group.module)<stages.indexOf(module)||
+      !['site','interior','wall','roof','floor','stair'].includes(group.role)||!Array.isArray(group.parts)||group.parts.length>1800) {
       throw Error('Некорректный шаг постройки из коллекции.')
     }
     if(group.module!==module) {
       module=group.module
-      a.addModule('roof','Съёмная крыша',plan.roofY)
+      if(module==='upper') a.addModule('upper','Съёмный второй этаж',plan.floorY)
+      else a.addModule('roof','Съёмная крыша',plan.roofY)
     }
-    a.context({building:house,role:group.role,floor:module==='roof'?1:0,
-      section:module==='roof'?'Крыша':'Дом',cut:false})
+    const floor=module==='roof'?house.floors:Number(module==='upper')
+    a.context({building:house,role:group.role,floor,
+      section:module==='roof'?'Крыша':module==='upper'?'Второй этаж':'Первый этаж',cut:false})
     const start=a.parts.length
     a.step(group.title)
     let previous
     for(const [id,x,y,z,color,rotation,mount] of group.parts) {
       if(!catalog[id]||!Object.hasOwn(colors,color)||![x,y,z].every(Number.isInteger)||![0,90,180,270].includes(rotation)
-        ||mount!==undefined&&(mount!=='pane'||previous===undefined||catalog[id].kind!=='insert'||!isTransparent(color))) {
+        ||mount!==undefined&&(mount!=='pane'||previous===undefined||catalog[id].kind!=='insert'||
+          !isTransparent(color)&&!(['60623','92589'].includes(id)&&a.parts[previous].id==='60596'))) {
         throw Error('Некорректная деталь в проекте.')
       }
       const element=availability[id]?.[inventoryColor(color)]
       if(!element) throw Error('Неизвестное сочетание детали и цвета.')
       const index=a.add(id,x,y,z,color,rotation,mount==='pane'?previous:null)
       a.parts[index].element=element
-      if(module==='ground'&&group.role==='wall') a.parts[index].cut=group.cut??z===house.bounds.z0+1
+      if(module!=='roof'&&group.role==='wall') a.parts[index].cut=group.cut||z===house.bounds.z0+(plan.floors===2?3:1)
       previous=index
     }
-    if(group.role==='interior') objects.push({name:group.object??'Скамья',start,end:a.parts.length,floor:0})
+    if(group.role==='interior'&&objects[floor]) objects[floor].push({name:group.object??'Скамья',start,end:a.parts.length,floor})
   }
   const w=house.bounds.x1-house.bounds.x0,d=house.bounds.z1-house.bounds.z0
   return {version:8,options,variant,parts:a.parts,joins:a.joins,steps:a.steps,modules:a.modules,
-    houses:[house],interiors:[{building:house.id,floor:0,objects,routes:[]}],streets:[],
+    houses:[house],interiors:objects.map((items,floor)=>({building:house.id,floor,objects:items,routes:[]})),streets:[],
     scheme:'house',title:plan.title??'Дом из коллекции',stockFamily:plan.family,ownedFootprint:[w,d]}
 }

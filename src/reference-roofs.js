@@ -136,6 +136,8 @@ function shed(a,b,y,palette) {
       }
     }
   }
+  const last=runs.length-1
+  return {x:x1-3,z:z1-1,y:y+Math.min(last,7)*3+(last>7||runs[last].depth===1?1:3)}
 }
 
 function terrace(a,b,y,palette,detail) {
@@ -228,6 +230,7 @@ function clerestory(a,b,y,palette,tall,glazed) {
 export function roofForBounds(kind,{x0,x1,z0,z1}) {
   const w=x1-x0,d=z1-z0
   if(Math.min(w,d)<5) return 'gable'
+  if(kind==='mansard'&&(w<10||d<9)) return 'gable'
   if(kind==='split'&&w<12&&d<12) return 'gable'
   if(['lantern','monitor','setback'].includes(kind)&&Math.min(w,d)<8) return kind==='lantern'?'monitor':'shed'
   return kind
@@ -356,7 +359,8 @@ export function buildReferenceRoof(a,house,y,palette,design,gable) {
     else peak=gable(a,b,y,palette,{across:bay.across,steep:true,finish:kind==='snow'?'snow':'ridge',
       alternating:house.recipe.facade==='timber'||house.recipe.facade==='logs',offset:design.form,open})
   } else if(kind==='shed') {
-    shed(a,b,y,palette)
+    const ridge=shed(a,b,y,palette)
+    if(design.composedInterior) peak=ridge
   } else if(kind==='lantern'||kind==='monitor'||kind==='setback') {
     const w=x1-x0,d=z1-z0
     const startX=kind==='setback'&&design.layout===1?x0+Math.floor(w/3):x0+1

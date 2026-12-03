@@ -12,6 +12,9 @@ import {addStairGuard,buildStaircase,planStaircases,stairBlocksPassage} from './
 import {buildingType} from './building-types.js'
 import {buildSiteUse,planSiteUse,siteUseColor} from './site-usage.js'
 import {buildAtticDeck,buildAtticPosts,planAttic} from './attic.js'
+import {interiorProgram} from './interior-program.js'
+import {roomLayout} from './room-layout.js'
+import {moduleRemoval} from './module-removal.js'
 import {planBay,buildBayCourse,buildStripedAwning,planWindowPiers,buildWindowPier,buildWindowBand} from './shopfronts.js'
 
 export const schemes = {
@@ -267,7 +270,9 @@ function scenePlan({width,depth,type,floors,mode,style,sitePlan,photoRhythm,buil
       const finish=facadeStyle(finishId)
       const plannedRecipe={...recipe,key:null,composition:'axis',facade:finish?.facade??(settings.facade==='plain'?'bays':settings.facade),
         finish,detail:settings.levels[0].rooms.some(room=>room.fixtures.includes('hotKitchen'))||
-          design.exteriorDetail&&['home','bakery','restaurant'].includes(settings.type)&&style!=='modern'?'chimney':
+          design.exteriorDetail&&['home','bakery','restaurant'].includes(settings.type)&&style!=='modern'&&
+            !(design.composedInterior&&settings.type==='bakery'&&settings.wingLevels?.[0]?.rooms.some(
+              room=>room.fixtures.includes('hotKitchen')))?'chimney':
           settings.roof==='terrace'?'planters':'frame',textures:[],wallColors:[],roofColors:[]}
       addHouse(bounds,{...settings,roof:roofForBounds(settings.roof,bounds),recipe:plannedRecipe,colorIndex:i})
     }
@@ -483,6 +488,27 @@ function scenePlan({width,depth,type,floors,mode,style,sitePlan,photoRhythm,buil
       house.elevation=3
       house.chaletSite=chaletSite(house,width,depth)
     }
+    if(design.composedInterior&&house.type==='bakery'&&!house.reverse&&!house.shape&&!house.pier&&
+      !['aframe','cabin'].includes(house.roof)) {
+      const {bounds:b}=house
+      const x=b.x1-5
+      const threshold=rectangle(x,b.z1,4,2)
+      const obstacles=houses.flatMap(other=>[other.bounds,other.wing,other.tower]).filter(Boolean)
+      if(b.x1-b.x0>=9&&threshold.z1<=depth&&
+        ![...obstacles,...streets].some(other=>threshold.x0<other.x1&&threshold.x1>other.x0&&
+          threshold.z0<other.z1&&threshold.z1>other.z0)) house.serviceDoor={x,z:b.z1,w:4}
+    }
+    if(design.composedInterior&&design.blueprint&&house.type==='home'&&!house.reverse&&!house.wing&&!skybridge&&
+      house.bounds.z0>=3&&house.bounds.x1-house.bounds.x0>=8) {
+      const {x,w}=houseOpening(house,design)
+      const z=house.bounds.z0
+      const step=rectangle(x,z-2,w,2)
+      const occupied=[...streets,...gardens,...houses.filter(other=>other!==house).map(other=>other.bounds)]
+      if(!occupied.some(other=>step.x0<other.x1&&step.x1>other.x0&&step.z0<other.z1&&step.z1>other.z0)) {
+        house.entrySteps=step
+        house.elevation=3
+      }
+    }
   }
   return {houses,streets,approaches,gardens,reference,outsideStair,lampPosts,skybridge}
 }
@@ -498,7 +524,7 @@ function streetNeighbours(type,offset) {
 
 export function createAssembly(options,exteriorPlan,exteriorDetail=0) {
   const {width,depth}=options
-  const parts=[], steps=[], joins=[], modules=[]
+  const parts=[], steps=[], joins=[], modules=[],openings=[]
   const occupancy=new Map(), studs=new Map()
   let section='Основание', module='ground', floor=0, building=null, reverse=false, role='site', cut=false, elevation=0
   const key=(x,y,z)=>(y*depth+z)*width+x
@@ -601,7 +627,12 @@ export function createAssembly(options,exteriorPlan,exteriorDetail=0) {
     modules.push({id,label,base:base+elevation})
     context({module:id})
   }
-  return {parts,steps,joins,modules,context,step,add,put,strip,deck,addModule,exposedStud,exteriorDetail,clearLedge:exteriorPlan&&clearLedge}
+  function recordWindows(face,spans) {
+    for(const span of spans) if(!span.door&&!span.passage&&!span.post) {
+      openings.push({building:building.id,floor,face,span:span.span})
+    }
+  }
+  return {parts,steps,joins,modules,openings,recordWindows,context,step,add,put,strip,deck,addModule,exposedStud,exteriorDetail,clearLedge:exteriorPlan&&clearLedge}
 }
 
 function entranceOffset(length,design,recipe,side) {
@@ -612,6 +643,10 @@ function entranceOffset(length,design,recipe,side) {
 
 function frontOpening(length,entry,recipe,side,position) {
   const service=recipe?.facade==='service'&&length>=10
+  if(side==='center') {
+    const span=service?6:4
+    return {offset:Math.floor((length-span)/2),span,service}
+  }
   if(position!==undefined&&side===undefined) {
     const span=service?6:4
     return {offset:Math.max(1,Math.min(length-span-1,Math.round(length*position-span/2))),span,service}
@@ -628,7 +663,7 @@ function houseOpening(house,design,box=house.bounds) {
   if(roof==='aframe') return {x:bounds.x0+Math.floor((width-4)/2),w:4}
   if(shape==='chamfer'&&box!==wing) {
     const inset=Math.min(clip??3,Math.floor((Math.min(width,bounds.z1-bounds.z0)-4)/2))
-    const x=side===undefined?bounds.x0+Math.floor((width-4)/2):side?bounds.x1-inset-4:bounds.x0+inset
+    const x=side===undefined||side==='center'?bounds.x0+Math.floor((width-4)/2):side?bounds.x1-inset-4:bounds.x0+inset
     return {x,w:4}
   }
   const {offset,span}=frontOpening(box.x1-box.x0,box===wing?1-design.entry:design.entry,
@@ -665,7 +700,8 @@ function streetFurniture(plan,options,design,palettes) {
     if(house.levels&&(!planned||house.recipe.facade==='service')) continue
     const entry=house.levels?houseOpening(house,design).x:x0+entranceOffset(x1-x0,design,house.recipe,side)
     if(design.spacePlan&&!design.referenceDetail&&houseOpening(house,design).w===6) continue
-    if(!house.reverse&&x1-x0>=8&&(house.recipe?.facade==='arcade'||house.style==='modern'||(design.form+index)%2===0)) {
+    const attachedCanopy=design.composedInterior&&['bakery','book','cafe','flowers'].includes(house.type)
+    if(!attachedCanopy&&!house.reverse&&x1-x0>=8&&(house.recipe?.facade==='arcade'||house.style==='modern'||(design.form+index)%2===0)) {
       const id=house.recipe?.facade==='arcade'||house.style==='old'?'15254':house.style==='modern'?'88930':'24309'
       if(id==='15254'&&x1-x0>=9) place(id,entry-1,front,6,1,'tan')
       else place(id==='15254'?'88930':id,entry,front-1,4,2,accent)
@@ -695,15 +731,19 @@ function buildSite(a,options,plan,design,palettes) {
   const {width,depth}=options
   const {houses,streets,approaches,gardens,outsideStair,lampPosts,skybridge}=plan
   const plot=rectangle(0,0,width,depth)
+  const housesById=new Map(houses.map(house=>[house.id,house]))
   const chalet=houses.find(house=>house.chaletSite)
   const details=palettes?streetFurniture(plan,options,design,palettes):null
-  const siteUse=design.spacePlan&&!design.referenceDetail&&!options.sitePlan&&details
+  const siteEdits=plan.houses.some(house=>design.houseEdits?.[house.id]?.site)
+  const siteUse=details&&(siteEdits||design.spacePlan&&!design.referenceDetail&&!options.sitePlan)
     ?planSiteUse(options,plan,details,houses.map(house=>{
       const {bounds,reverse,entrySteps}=house
       const opening=houseOpening(house,design)
       return {...opening,reverse,x:reverse?bounds.x0+bounds.x1-opening.x-opening.w:opening.x,
-        z:reverse?bounds.z1:(entrySteps?.z0??bounds.z0)-1,use:buildingType(house.type)?.exterior}
-    }),{extra:design.siteDetails!==0}):null
+        z:reverse?bounds.z1:(entrySteps?.z0??bounds.z0)-1,
+        service:house.serviceDoor?{...house.serviceDoor,reverse:true}:undefined,use:buildingType(house.type)?.exterior}
+    }),{extra:design.spacePlan&&!design.referenceDetail&&!options.sitePlan&&design.siteDetails!==0,
+      composed:design.composedInterior,edits:design.houseEdits}):null
   const contains=(box,x,z)=>box&&x>=box.x0&&x<box.x1&&z>=box.z0&&z<box.z1
   const frontHouses=houses.filter(house=>!house.reverse)
   const backOfStreet=Math.max(...(frontHouses.length?frontHouses:houses).map(house=>house.bounds.z1))
@@ -754,10 +794,15 @@ function buildSite(a,options,plan,design,palettes) {
     for(let x=0;x<width;) {
       const material=materialAt(x)
       const [kind,color,building]=material
-      const joint=design.exteriorDetail&&kind==='tile'&&!streets.some(box=>contains(box,x,z))?4-(x+(z%2)*2)%4:8
+      const house=housesById.get(building)
+      const inside=house&&(design.composedInterior||design.houseEdits?.[building]?.floors?.[0]?.floorMotif)
+      const checker=inside&&(design.houseEdits?.[building]?.floors?.[0]?.floorMotif==='checker'||
+        !design.houseEdits?.[building]?.floors?.[0]?.floorMotif&&['bakery','cafe','market'].includes(house.type))
+      const joint=inside?2-((x-house.bounds.x0+(checker?0:z%2))%2+2)%2:
+        design.exteriorDetail&&kind==='tile'&&!streets.some(box=>contains(box,x,z))?4-(x+(z%2)*2)%4:8
       let w=1
       while(x+w<width&&w<joint&&materialAt(x+w).join()===material.join()) w++
-      a.context({building:building?houses.find(house=>house.id===building):null})
+      a.context({building:house??null})
       a.strip(kind,x,2,z,w,color)
       x+=w
     }
@@ -889,18 +934,18 @@ function shopCanopy(a,x,y,z,type,trim,accent) {
   return true
 }
 
-function shell(a,box,{y,rows,palette,frontDoor=true,doorSide=0,sideDoor=null,detail=false,windowStyle,reverse=false,type,
-  treatment,floor=0,variant=0,recipe,entrySide,entryPosition,programLevel}) {
+function shell(a,box,{y,rows,palette,frontDoor=true,doorSide=0,sideDoor=null,rearDoor,detail=false,windowStyle,reverse=false,type,
+  treatment,floor=0,variant=0,recipe,entrySide,entryPosition,programLevel,curated=false,doorColor,originalFrame,windows}) {
   const [wall,trim,frame,,accent,glazing]=palette
   const facade=recipe?.facade
   const finish=recipe?.finish
   const {x0,x1,z0,z1}=box
   const w=x1-x0,d=z1-z0
   const sides=[
-    {length:w,x:x0,z:z0,front:true},
-    {length:w,x:x0,z:z1-1,back:true},
-    {length:d-2,x:x0,z:z0+1,vertical:true,left:true},
-    {length:d-2,x:x1-1,z:z0+1,vertical:true,right:true}
+    {length:w,x:x0,z:z0,front:true,face:'front'},
+    {length:w,x:x0,z:z1-1,back:true,face:'back'},
+    {length:d-2,x:x0,z:z0+1,vertical:true,left:true,face:'left'},
+    {length:d-2,x:x1-1,z:z0+1,vertical:true,right:true,face:'right'}
   ]
   for(const side of sides) {
     const {length,vertical=false,x,z}=side
@@ -909,6 +954,7 @@ function shell(a,box,{y,rows,palette,frontDoor=true,doorSide=0,sideDoor=null,det
       const opening=frontOpening(length,doorSide,recipe,entrySide,entryPosition)
       spans.push({...opening,low:0,top:opening.service?5:6,door:true})
     }
+    if(side.back&&rearDoor) spans.push({offset:rearDoor.x-x,span:4,low:0,top:6,door:true,utility:true})
     if(sideDoor&&side[sideDoor.side]) {
       spans.push({offset:sideDoor.offset,span:2,low:0,top:5,passage:true})
     }
@@ -923,7 +969,11 @@ function shell(a,box,{y,rows,palette,frontDoor=true,doorSide=0,sideDoor=null,det
         if(!primary&&!(a.clearLedge&&touches&&room.light!=='private')) continue
         const start=(vertical?rz:rx)*length, extent=(vertical?rd:rw)*length
         const sash=a.clearLedge&&extent>=6&&room.light!=='private'
-        const sizes=rows>=7&&room.light==='wide'&&primary?[6,4,2]:
+        const glazed=curated&&(facade==='glass'||(facade==='shop'||facade==='ribbons')&&floor===0)&&
+          (side.front||room.light==='wide'&&touches)
+        const sizes=rows>=7&&glazed&&facade==='glass'?[6,4,2]:
+          rows>=7&&glazed&&type==='bakery'&&side.vertical?[4,6,2]:
+          rows>=7&&(room.light==='wide'&&primary||glazed)?[6,4,2]:
           (sash||rows>=7&&room.light==='light'&&primary)?[4,2]:[2]
         const bays=a.clearLedge?Math.max(1,Math.floor(extent/(sizes[0]+4))):1
         for(let bay=0;bay<bays;bay++) {
@@ -933,7 +983,7 @@ function shell(a,box,{y,rows,palette,frontDoor=true,doorSide=0,sideDoor=null,det
               .filter(offset=>fits(offset,span)&&(!a.clearLedge||offset>=Math.floor(start)&&offset+span<=Math.ceil(start+extent)))
             const offset=locations.sort((a,b)=>Math.abs(a+span/2-ideal)-Math.abs(b+span/2-ideal))[0]
             if(offset===undefined) continue
-            const shortFrame=sash&&span===4&&(room.light!=='wide'||rows<7)
+            const shortFrame=sash&&!glazed&&span===4&&(room.light!=='wide'||rows<7)
             const low=shortFrame?2:span>=4?1:room.light==='private'?3:2
             const top=low+(shortFrame?3:span===6?5:span===4?6:room.light==='light'||a.clearLedge&&low+3<=rows?3:2)
             spans.push({offset,span,low,top,curtain:span===6,shortFrame})
@@ -963,6 +1013,24 @@ function shell(a,box,{y,rows,palette,frontDoor=true,doorSide=0,sideDoor=null,det
         if(!side.front&&!vertical) break
       }
     }
+    if(windows) {
+      const delta=windows[side.face]??0
+      if(delta<0) {
+        for(let index=spans.length-1,removed=0;index>=0&&removed<-delta;index--) {
+          if(spans[index].door||spans[index].passage) continue
+          spans.splice(index,1)
+          removed++
+        }
+      }
+      for(let added=0;added<delta&&rows>=5;added++) {
+        const locations=Array.from({length:Math.max(0,length-3)},(_,i)=>i+1).filter(offset=>
+          !spans.some(o=>offset<o.offset+o.span+1&&offset+2>o.offset-1))
+        const offset=locations.sort((a,b)=>Math.abs(a+1-length/2)-Math.abs(b+1-length/2))[0]
+        if(offset===undefined) break
+        spans.push({offset,span:2,low:2,top:5})
+      }
+      a.recordWindows(side.face,spans)
+    }
     if((facade==='timber'||!facade&&treatment==='old'&&wall==='white')&&rows>=8&&side.front) {
       for(const offset of [0,length-1]) spans.push({offset,span:1,low:1,top:7,post:true})
     }
@@ -979,7 +1047,8 @@ function shell(a,box,{y,rows,palette,frontDoor=true,doorSide=0,sideDoor=null,det
     if(a.exteriorDetail>=2&&treatment&&side.length>=6) planWindowPiers(a,side,y,rows)
   }
   for(let row=0;row<rows;row++) {
-    a.step(row===0?'Соберите цоколь и установите вход':'Возведите стены · ряд '+(row+1))
+    const wallStep=row===0?'Соберите цоколь и установите вход':'Возведите стены · ряд '+(row+1)
+    a.step(wallStep)
     for(const side of sides) {
       const {length,vertical,spans,coordinate}=side
       a.context({role:'wall',cut:Boolean(reverse?(side.back||side.left):(side.front||side.right))})
@@ -992,9 +1061,9 @@ function shell(a,box,{y,rows,palette,frontDoor=true,doorSide=0,sideDoor=null,det
         : o.surround&&(row===o.top||!side.front&&row===o.low-1)?[{...o,band:true}]
         : o.passage&&row===o.top
         ? [{...o,offset:o.offset-1,span:4,lintel:true}]
-        : a.clearLedge&&o.door&&!o.service&&row===o.top+Number(treatment==='old'||facade==='arcade')&&
+        : a.clearLedge&&o.door&&!o.service&&!o.utility&&row===o.top+Number(treatment==='old'||facade==='arcade')&&
           a.clearLedge(side.x+o.offset,y+row*3,side.z-1,o.span,3)?[{...o,hood:true}]
-        : o.door&&!o.service&&row===o.top&&(treatment==='old'||facade==='arcade')?[{...o,arch:'3659'}]
+        : o.door&&!o.service&&!o.utility&&row===o.top&&(treatment==='old'||facade==='arcade')?[{...o,arch:'3659'}]
         : facade&&['arcade','arches'].includes(facade)&&o.span===3&&row===o.top?[{...o,arch:'4490'}]
         : treatment&&side.front&&!o.door&&!o.passage&&!o.post&&row===o.low-1?[{...o,sill:true}]
         : row>=o.low&&row<o.top?[o]:[])
@@ -1049,8 +1118,16 @@ function shell(a,box,{y,rows,palette,frontDoor=true,doorSide=0,sideDoor=null,det
         matches(pos,gap.offset-pos,color)
         if(gap.pier) buildWindowPier(a,gap,side,y+row*3,row,palette,treatment)
         if(gap.band) buildWindowBand(a,side,gap,y+row*3,wall,trim)
-        if(gap.bay) buildBayCourse(a,gap,side.x+gap.offset,y+row*3,side.z,row,palette,treatment)
-        if(gap.awning) buildStripedAwning(a,side.x+gap.offset,y+row*3,side.z,gap.span,trim,accent)
+        if(gap.bay) {
+          if(curated&&row===gap.low) a.step('Соберите переднюю и боковые рамы эркера')
+          buildBayCourse(a,gap,side.x+gap.offset,y+row*3,side.z,row,palette,treatment)
+          if(curated&&row===gap.low) a.step(wallStep)
+        }
+        if(gap.awning) {
+          if(curated) a.step('Соберите полосатую маркизу над витриной')
+          buildStripedAwning(a,side.x+gap.offset,y+row*3,side.z,gap.span,trim,accent)
+          if(curated) a.step(wallStep)
+        }
         if(gap.hood) {
           const [x,z]=coordinate(gap.offset),base=y+row*3
           if(!shopCanopy(a,x,base,z,type,trim,accent)) {
@@ -1126,10 +1203,16 @@ function shell(a,box,{y,rows,palette,frontDoor=true,doorSide=0,sideDoor=null,det
         const id=gap.door?'60596':gap.shortFrame?'60594':gap.span===4?'57894':gap.span===3?'51239':gap.top-gap.low===3?'60593':'60592'
         const pane=gap.door?(lattice?'92589':'60623'):id==='60594'?'60603':id==='57894'?'57895':id==='51239'?'51266':id==='60593'?(lattice?'60607':'60602'):'60601'
         const opaque=gap.door||pane==='60607'
-        const fitted=opaque&&(!availability[id]?.[inventoryColor(frame)]||!availability[pane]?.[inventoryColor(frame)])?'black':frame
+        const requested=gap.door&&!gap.utility?doorColor??originalFrame??frame:gap.utility?originalFrame??frame:frame
+        const fitted=opaque&&(!availableColor(id,requested)||!availableColor(pane,requested))?
+          (gap.door&&doorColor&&!gap.utility&&pane!=='60623'&&availableColor('60623',requested)?requested:'black'):requested
+        const insert=gap.door&&doorColor&&fitted===requested&&!availableColor(pane,requested)?'60623':pane
         const rotation=vertical?90:0
+        const storefront=curated&&floor===0&&!gap.door&&gap.span>=4&&(facade==='shop'||facade==='glass')
+        if(storefront) a.step('Соедините наружную раму и стекло витрины')
         const mount=a.add(id,x,y+row*3,z,fitted,rotation)
-        a.add(pane,x,y+row*3,z,opaque?fitted:glazing??'glass',rotation,mount)
+        a.add(insert,x,y+row*3,z,opaque?fitted:glazing??'glass',rotation,mount)
+        if(storefront) a.step(wallStep)
       }
     }
   }
@@ -1402,27 +1485,38 @@ function finishFloor(a,house,options,design,box,y,floor,stair,palette,interiors,
   const [,,frame]=palette
   const houseEdit=design.houseEdits?.[house.id]
   const floorEdit=houseEdit?.floors?.[floor]
+  const wing=box===house.wing
   const baseDesign=house.attic?.stair.floor===floor?{...design,spacePlan:1}:design
   const localDesign=floorEdit?{
     ...baseDesign,
     layout:floorEdit.layout??design.layout,
     interiorPlan:floorEdit.interiorPlan??design.interiorPlan,
+    composedInterior:design.composedInterior||Boolean(floorEdit.fixtures)||floorEdit.redecorate!==undefined,
+    fixtures:floorEdit.layouts?.[wing?'wing':'main']?.fixtures??(wing?undefined:floorEdit.fixtures),
+    roomEdit:floorEdit.layouts?.[wing?'wing':'main'],
+    redecorate:floorEdit.redecorate,
     tables:box===house.bounds?floorEdit.tables??design.tables:design.tables,
     manualTables:box===house.bounds?floorEdit.manualTables??design.manualTables:design.manualTables
   }:baseDesign
   a.context({role:'interior',cut:false})
-  const wing=box===house.wing
   const passage=floor===0?house.passage:null
   const sideAccess=passage&&wing?{...passage,side:passage.side==='left'?'right':'left'}:passage
   const opening=localDesign.spacePlan?houseOpening(house,design,box):null
+  const authored=(localDesign.redecorate!==undefined||!house.levels)&&localDesign.composedInterior
+    ?interiorProgram(house.type,design.blueprint?.layout,localDesign.redecorate??design.form%3,floor,
+      box.x1-box.x0-2,box.z1-box.z0-2,wing||house.annex):null
+  const source=authored?.rooms??(wing?house.wingLevels?.[0]?.rooms:house.levels?.[floor]?.rooms)
+  const rooms=localDesign.fixtures?.reset?[]:
+    localDesign.composedInterior?roomLayout(source,wing?'wing':'main',localDesign.roomEdit):source
   const interior=furnishInterior({add:a.add,put:a.put,step:a.step,bounds:box,baseY:y,floor,
     options:{...options,type:house.type},design:localDesign,frame,trim:palette[1],stair,
     doorX:opening?.x??box.x0+entranceOffset(box.x1-box.x0,design,house.recipe,box===house.bounds?houseEdit?.entry:undefined),
-    doorWidth:opening?.w,
-    rooms:wing?house.wingLevels?.[0]?.rooms:house.levels?.[floor]?.rooms,
+    doorWidth:opening?.w,rearAccess:floor===0&&!wing?house.serviceDoor:undefined,
+    rooms,
     bridgeDoor:floor===1?house.bridgeDoor:null,sideAccess,section:wing||house.annex?'wing':'main',
     obstacles:floor===0&&!wing?house.attic?.posts:undefined,partCount:()=>a.parts.length,heightLimit})
   interior.building=house.id
+  if(localDesign.composedInterior) interior.section=wing?'wing':'main'
   interiors.push(interior)
 }
 
@@ -1532,9 +1626,16 @@ function buildHouse(a,house,options,design,palette,interiors,colorset,facade=pal
   const {bounds,reverse,wing,tower,pier}=house
   const [wall,trim,frame,roof]=palette
   const recipe=house.recipe
-  const customFacade=design.houseEdits?.[house.id]?.facade
+  const edit=design.houseEdits?.[house.id]
+  const customFacade=edit?.facade
   const facadeRecipe=customFacade&&recipe?{...recipe,facade:customFacade}:recipe
-  const entrySide=design.houseEdits?.[house.id]?.entry
+  const entrySide=edit?.entry
+  function withFloorColors(palette,floor) {
+    const colors=edit?.facadeColors?.[floor]
+    if(!colors) return palette
+    return palette.map((color,i)=>i===0?colors.wallColor??color:i===2?colors.frameColor??color:color)
+  }
+  facade=withFloorColors(facade,0)
   const withAttic=design.houseEdits?.[house.id]?.attic??design.atticPlan
   a.context({building:house,reverse,elevation:house.elevation??0,module:'ground',floor:0,section:house.label,role:'wall',cut:false})
   if(house.roof==='aframe') {
@@ -1586,6 +1687,10 @@ function buildHouse(a,house,options,design,palette,interiors,colorset,facade=pal
   if(house.shape==='chamfer') chamferedHouse(a,house,options,design,[...facade.slice(0,3),roof,...facade.slice(4)],interiors,entrySide)
   else {
     shell(a,bounds,{y:3,rows,palette:facade,doorSide:design.entry,windowStyle:house.windowStyle,reverse,entrySide,type:house.type,
+      curated:design.composedInterior||Boolean(customFacade),
+      windows:design.houseEdits?.[house.id]?.windows?.[0]??{},
+      originalFrame:edit?.frameColor||edit?.facadeColors?.[0]?.frameColor?palette[2]:undefined,doorColor:edit?.doorColor,
+      rearDoor:house.serviceDoor,
       sideDoor:linked?{side:house.wingSide,offset}:null,detail:design.form%2===0,
       treatment:colorset?house.style:null,variant:design.form+house.colorIndex,recipe:facadeRecipe,
       entryPosition:house.entry,programLevel:house.levels?.[0]})
@@ -1611,8 +1716,10 @@ function buildHouse(a,house,options,design,palette,interiors,colorset,facade=pal
     if(house.wingRoof) {
       const roofY=3+wingRows*3
       a.addModule(house.id+'-wing-roof','Съёмная крыша крыла',roofY)
+      const kitchen=design.composedInterior&&house.type==='bakery'&&
+        house.wingLevels?.[0]?.rooms.some(room=>room.fixtures.includes('hotKitchen'))
       buildReferenceRoof(a,{...house,attic:null,bounds:wing,roof:roofForBounds(house.wingRoof,wing),
-        recipe:{...facadeRecipe,detail:'frame'}},roofY,wingPalette,design,gable)
+        recipe:{...facadeRecipe,detail:kitchen?'chimney':'frame'}},roofY,wingPalette,design,gable)
     } else {
       a.addModule(house.id+'-terrace','Терраса крыла',21)
       a.step('Соберите перекрытие крыла и ограждение террасы')
@@ -1676,8 +1783,10 @@ function buildHouse(a,house,options,design,palette,interiors,colorset,facade=pal
     a.addModule(house.id+'-floor-'+upper,label,base)
     a.step('Перевяжите перекрытие вокруг лестничного проёма')
     floorWithWell(a,bounds,base,lower,story[1])
-    shell(a,storyBounds,{y:base+2,rows:8,palette:facadePalette(facadeSet,upper,house.floors),frontDoor:false,detail:house.style!=='modern',
+    shell(a,storyBounds,{y:base+2,rows:8,palette:withFloorColors(facadePalette(facadeSet,upper,house.floors),upper),frontDoor:false,detail:house.style!=='modern',
       windowStyle:house.windowStyle,reverse,treatment:house.style,floor:upper,variant:design.form+house.colorIndex,recipe:facadeRecipe,
+      curated:design.composedInterior||Boolean(customFacade),
+      windows:design.houseEdits?.[house.id]?.windows?.[upper]??{},
       sideDoor:upper===1?(house.bridgeDoor??(terraceAccess?{side:house.wingSide,offset}:null)):null,programLevel:house.levels?.[upper]})
     finishFloor(a,house,options,design,storyBounds,base+2,upper,interiorStairs,story,interiors)
     if(lower.entry) addStairGuard(a,lower,base+2,story[2])
@@ -1693,6 +1802,7 @@ function buildHouse(a,house,options,design,palette,interiors,colorset,facade=pal
     walkingFloor(a,bounds,landing,stair,'darkTan')
     const upperRows=7+(design.form+house.colorIndex)%2
     shell(a,bounds,{y:landing+2,rows:upperRows,palette:facade,frontDoor:false,detail:true,windowStyle:house.windowStyle,
+      windows:design.houseEdits?.[house.id]?.windows?.[1]??{},
       sideDoor:terraceAccess?{side:house.wingSide,offset}:null})
     finishFloor(a,house,options,design,bounds,landing+2,1,stair,palette,interiors)
     roofY=landing+2+upperRows*3
@@ -1728,21 +1838,39 @@ function buildHouse(a,house,options,design,palette,interiors,colorset,facade=pal
   }
 }
 
-function applyColors(parts,joins,options,detailed,houseEdits,houses) {
+function applyColors(parts,joins,options,detailed,design,houses) {
   const usedStuds=new Set(joins.map(([support])=>support))
   const alternativeColors=new Map()
   const byId=new Map(houses.map(house=>[house.id,house]))
+  const upperSurfaces=new Map()
+  for(const p of parts) if(p.role==='floor'&&p.building) {
+    upperSurfaces.set(p.module,Math.max(p.y,upperSurfaces.get(p.module)??0))
+  }
   for(const [index,p] of parts.entries()) {
-    const localFlooring=houseEdits?.[p.building]?.floors?.[p.floor]?.flooring
-    const house=localFlooring&&byId.get(p.building)
+    const edit=design.houseEdits?.[p.building]?.floors?.[p.floor]
+    const localFlooring=edit?.flooring
+    const house=byId.get(p.building)
     const inside=house&&[house.bounds,house.wing,house.tower].some(box=>box&&p.x>=box.x0&&p.x+p.w<=box.x1&&p.z>=box.z0&&p.z+p.d<=box.z1)
     const floorSurface=(p.y===2&&p.role==='site')||(p.role==='floor'&&p.y>3)||
       (inside&&p.role==='site'&&p.y===2+(house.elevation??0))
-    const tile=floorSurface&&p.kind==='plate'&&!usedStuds.has(index)&&sizeId('tile',p.w,p.d)
+    const finishedSurface=(design.composedInterior||localFlooring)&&
+      (inside&&p.role==='site'&&p.y===2+(house.elevation??0)||p.role==='floor'&&p.y===upperSurfaces.get(p.module))
+    const tile=(finishedSurface||floorSurface)&&p.kind==='plate'&&!usedStuds.has(index)&&sizeId('tile',p.w,p.d)
     const flooring=inside||p.role==='floor'?localFlooring??options.flooring:options.flooring
     const tiled=flooring==='tiled'||(flooring==='mixed'&&(p.x+p.z)%3===0)
-      ||(flooring==='auto'&&options.style==='modern'&&p.x%3===0)
+      ||(flooring==='auto'&&(finishedSurface||options.style==='modern'&&p.x%3===0))
     if(tile&&tiled) {p.id=tile;p.kind='tile'}
+    if(finishedSurface&&['tile','plate'].includes(p.kind)) {
+      const motif=edit?.floorMotif??(p.floor===0&&['bakery','cafe','market'].includes(house.type)?'checker':'wood')
+      const column=Math.floor((p.x-house.bounds.x0)/2)
+      const row=p.z-house.bounds.z0
+      const alternate=(column+Math.floor(row/(motif==='checker'?2:1)))%2===0
+      if(edit?.floorColor) p.color=edit.floorColor
+      else if(design.composedInterior||edit?.floorMotif) {
+        p.color=motif==='checker'?(alternate?'tan':house.style==='coastal'?'lightBlue':'darkTan'):
+          alternate?'darkTan':house.style==='modern'?'gray':'mediumNougat'
+      }
+    }
     const preferred=p.color
     if(!availability[p.id]?.[inventoryColor(preferred)]) {
       const key=p.id+'/'+preferred
@@ -1800,7 +1928,8 @@ export function buildScene(options,variant) {
       ? house.recipe?.facade==='timber'?'lattice':house.style==='modern'?'tall':(design.form+index)%4===0?'lattice':house.type==='home'?'small':'tall'
       : (index===0&&reference?profiles[reference.profile].window:null)??(house.type==='home'?'small':'tall')
     const local=styleColors[house.style][(design.palette+house.colorIndex)%4]
-    const set=sets?.[index]
+    const edit=design.houseEdits?.[house.id]
+    const set=sets?.[index]?.map((color,i)=>i===5?edit?.roofColor??color:color)
     const colorset=set?facadePalette(set,0,house.floors)
       : reference&&index===0?paletteFromReference(reference,legacyColors,inventoryColor,local,design.palette%2):[...local]
     if(design.scheme==='cabin') {
@@ -1809,18 +1938,23 @@ export function buildScene(options,variant) {
     }
     const facadeIndex=design.houseEdits?.[house.id]?.palette
     const facadeBase=detailed&&facadeIndex!==undefined?legoPalettes[house.style][(facadeIndex+house.colorIndex)%6]:null
-    const facadeSet=facadeBase&&house.recipe?paletteForRecipe(facadeBase,house.recipe,design):facadeBase??set
-    const facade=facadeIndex===undefined?colorset
+    const chosenFacade=facadeBase&&house.recipe?paletteForRecipe(facadeBase,house.recipe,design):facadeBase??set
+    const facadeSet=chosenFacade?.map((color,i)=>i<3?edit?.wallColor??color:i===4?edit?.frameColor??color:color)
+    const facade=facadeIndex===undefined&&!edit?.wallColor&&!edit?.frameColor?colorset
       :facadeSet?facadePalette(facadeSet,0,house.floors):styleColors[house.style][(facadeIndex+house.colorIndex)%4]
+    if(edit?.wallColor&&!facadeSet) facade[0]=edit.wallColor
+    if(edit?.frameColor&&!facadeSet) facade[2]=edit.frameColor
+    if(edit?.roofColor) colorset[3]=edit.roofColor
     buildHouse(a,house,options,design,colorset,interiors,set,facade,facadeSet)
   }
   a.context({module:'ground',section:'Завершение'})
+  const lift=design.composedInterior?moduleRemoval(a.parts,a.modules,options.width):undefined
   a.step('Установите съёмные модули на места')
-  applyColors(a.parts,a.joins,options,detailed,design.houseEdits,plan.houses)
+  applyColors(a.parts,a.joins,options,detailed,design,plan.houses)
   const title=design.blueprint?.title??(design.referenceForm?undefined:form?.label)??layout?.label??massings[design.massing]?.label??streetPlans[design.streetPlan]??schemes[design.scheme]
   return {version:variant.version,options,variant,parts:a.parts,steps:a.steps,joins:a.joins,modules:a.modules,
     houses:plan.houses,streets:plan.streets,skybridge:plan.skybridge,interiors,reference,referenceLayout:layout,form,finish,direction,title,
-    siteUse,blueprint:design.blueprint,
+    siteUse,lift,openings:a.openings,blueprint:design.blueprint,
     referenceFit:layout?{wing:!layout.wing||Boolean(plan.houses[0].wing),floors:Math.max(...plan.houses.map(house=>house.floors)),
       bridge:reference?.number!=='60380'||Boolean(plan.skybridge)}:undefined,
     scheme:design.scheme,streetPlan:design.streetPlan}

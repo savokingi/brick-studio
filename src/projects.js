@@ -50,7 +50,7 @@ export function readProject(text) {
     name:name.trim().slice(0,80)||'Импортированный проект',options,variant,
     status:Object.hasOwn(statusNames,status)?status:'draft',
     nextPart:Number.isInteger(nextPart)&&nextPart>=0?nextPart:0,
-    locks:Object.fromEntries(Object.entries(locks??{}).filter(([key,value])=>/^house-\d+\/(all|roof|facade|interior)$/.test(key)&&value===true)),
+    locks:Object.fromEntries(Object.entries(locks??{}).filter(([key,value])=>/^house-\d+\/(all|roof|facade|interior|site)$/.test(key)&&value===true)),
     district:typeof district==='string'?district.slice(0,80):undefined
   }
 }

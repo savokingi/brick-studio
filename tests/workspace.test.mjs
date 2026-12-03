@@ -46,6 +46,8 @@ test('strict collection mode fits the house to stock and preserves the exact par
   const options={width:48,depth:48,mode:'street',floors:5}
   const model=newOwnedModel(options,stock,[],1)
   assert.ok(model.ownedFootprint.every(size=>size<48))
+  assert.ok(model.ownedFootprint[0]>=22)
+  assert.ok(model.steps.some(step=>step.title.includes('Пристройте садовый двор')))
   assert.equal(compareStock(inventory(model.parts),stock).missing,0)
   assert.ok(new Set(model.parts.filter(part=>part.role==='wall'||part.role==='roof')
     .map(part=>part.color).filter(color=>!isTransparent(color))).size<=3)
@@ -53,6 +55,9 @@ test('strict collection mode fits the house to stock and preserves the exact par
   const restored=build(model.options,JSON.parse(JSON.stringify(model.variant)))
   assert.deepEqual(restored.parts,model.parts)
   assert.ok(restored.modules.some(module=>module.id==='roof'))
+  assert.ok(restored.parts.length>200)
+  assert.ok(restored.modules.some(module=>module.id==='upper'))
+  assert.equal(restored.houses[0].floors,2)
   assert.throws(()=>newOwnedModel(options,ownedStock([{quantity:1,parts:[['3004',15,3]]}]),[],1),/Из деталей коллекции/)
 })
 

@@ -17,7 +17,7 @@ const plantIds=new Set(['32607','33291','24866','2423'])
 const roofEnds=new Set(['54200','85984','11477','15068','3044b','93273'])
 const slopes=new Set(['3039','3037','3040b'])
 const supplies=new Set(['3899','4599a','98138','6141'])
-const glazingIds={60592:'60601',60593:'60602',60594:'60603',51239:'51266'}
+const glazingIds={60592:'60601',60593:'60602',60594:'60603',51239:'51266',57894:'57895'}
 const titles={
   terraces:'Дом с террасой и сдвинутым верхом', arcade:'Торговая аркада',
   pavilion:'Садовый павильон с ярусной крышей', garden:'Угловой сад с оградой',
@@ -39,10 +39,10 @@ function stockParts(stock) {
     const glass=p.kind==='panel'&&p.studs&&p.h>=6&&p.d===1&&isTransparent(color)
     const slope=slopes.has(id),window=Boolean(glazingIds[id]),insert=p.kind==='insert'&&isTransparent(color)
     const roundPlate=p.kind==='round'&&p.studs&&p.h===1&&p.w===2
-    const supply=supplies.has(id)
-    if(!plate&&!block&&!arch&&!tile&&!plant&&!ornament&&!glass&&!fence&&!slope&&!window&&!insert&&!roundPlate&&!supply) return []
+    const supply=supplies.has(id),door=id==='60596'||id==='60623'||id==='92589'
+    if(!plate&&!block&&!arch&&!tile&&!plant&&!ornament&&!glass&&!fence&&!slope&&!window&&!insert&&!roundPlate&&!supply&&!door) return []
     return [{id,key,color,count,plate,block,arch,tile,plant,ornament,glass,fence,slope,window,insert,roundPlate,supply,
-      w:p.w,d:p.d,h:p.h,area:p.w*p.d}]
+      door,w:p.w,d:p.d,h:p.h,area:p.w*p.d}]
   })
 }
 
@@ -63,7 +63,7 @@ function bonded(lower,upper) {
   return clusters.every((_,i)=>root(i)===root(0))
 }
 
-function draft(entries,palette,bounds,limit,foundation=[]) {
+function draft(entries,palette,bounds,limit,foundation=[],extended=false) {
   let remaining=new Map(entries.map(p=>[p.key,p.count]))
   for(const [id,,,,color] of foundation) {
     const key=id+'|'+inventoryColor(color)
@@ -79,9 +79,9 @@ function draft(entries,palette,bounds,limit,foundation=[]) {
   function step(title,role,parts,{module='ground',cut=false,object}={}) {
     if(!parts.length) return
     const group={title,role,module,parts,cut,object}
-    const roofIndex=module==='ground'?groups.findIndex(item=>item.module==='roof'):-1
-    if(roofIndex<0) groups.push(group)
-    else groups.splice(roofIndex,0,group)
+    const nextModule=module==='ground'?groups.findIndex(item=>item.module!=='ground'):-1
+    if(nextModule<0) groups.push(group)
+    else groups.splice(nextModule,0,group)
   }
   function availableFloor(target,y) {
     const occupied=new Set(groups.filter(group=>group.module==='ground').flatMap(group=>group.parts
@@ -89,14 +89,14 @@ function draft(entries,palette,bounds,limit,foundation=[]) {
     return target.every(([x,z])=>!occupied.has(cell(x,z)))
   }
   function fit(target,pool,y,across,stock=remaining) {
-    return fitStockLayer(target,pool,stock,y,{across,limit:120})
+    return fitStockLayer(target,pool,stock,y,{across,limit:extended?Math.max(260,target.length*3):120})
   }
   function layer(target,kind,ordered,y,across) {
     for(const color of distinct(ordered)) {
       const parts=fit(target,lookup(kind,[color]),y,across)
       if(parts) return parts
     }
-    return null
+    return extended?fit(target,lookup(kind,ordered),y,across):null
   }
   function slab(target,y,ordered,foundation=false) {
     const plates=p=>p.plate
@@ -114,9 +114,11 @@ function draft(entries,palette,bounds,limit,foundation=[]) {
           remaining=trial
           return {parts:bottom,top:y+thickness}
         }
-        for(const tie of distinct(ordered)) {
+        const ties=distinct(ordered).map(color=>lookup(plates,[color]))
+        if(extended) ties.push(lookup(plates,ordered))
+        for(const tie of ties) {
           const crossed=new Map(trial)
-          const top=fit(target,lookup(plates,[tie]),y+thickness,!across,crossed)
+          const top=fit(target,tie,y+thickness,!across,crossed)
           if(!top||!bonded(bottom,top)) continue
           remaining=crossed
           return {parts:[...bottom,...top],top:y+thickness+1}
@@ -162,13 +164,24 @@ function draft(entries,palette,bounds,limit,foundation=[]) {
       if(lid) {remaining=trial;return [...courses,lid]}
     }
   }
+  const partCount=()=>groups.reduce((n,group)=>n+group.parts.length,0)
   function output(family,roof,roofY,geometry,title=titles[family]) {
-    const count=groups.reduce((n,group)=>n+group.parts.length,0)
+    const count=partCount()
     if(count>=(['landscape','gate','garden','monument'].includes(family)?5:8)&&(!limit||count<=limit)) {
       return {bounds,roofY,roof,family,title,geometry,groups,colors:palette}
     }
   }
-  return {take,place,step,slab,stack,layer,ridge,output,availableFloor}
+  function transaction(prepare,addSteps=false) {
+    const snapshot=new Map(remaining)
+    const steps=addSteps?groups.slice():undefined
+    const result=prepare()
+    if(!result) {
+      remaining=snapshot
+      if(steps) groups.splice(0,groups.length,...steps)
+    }
+    return result
+  }
+  return {take,place,step,slab,stack,layer,ridge,output,availableFloor,transaction,partCount}
 }
 
 function structureBounds(options,{w,d}) {
@@ -491,6 +504,267 @@ const rules={
   workshop:[5,6,12,8,[15,12,9]], monument:[2,2,6,4,[0]]
 }
 
+function modularStockPlan(entries,options,palette,size,family) {
+  const bounds=structureBounds(options,size)
+  const {x0:x,z0:z,x1,z1}=bounds
+  const {w,d}=size
+  const a=draft(entries,palette,bounds,options.partLimit,[],true)
+  const body=[palette.wall,palette.base,palette.roof]
+  const trim=[palette.roof,palette.base,palette.wall]
+  const greens=['leafGreen','brightGreen','green','olive','darkGreen']
+  const structure=distinct([...trim,...neutral,...entries.filter(p=>p.plate&&!isTransparent(p.color)).map(p=>p.color)])
+  const pad=a.slab(rect(x,z,w,d),0,structure,true)
+  if(!pad) return
+  a.step('Перевяжите основание дома и тротуара','site',pad.parts)
+  const lower={x,z:z+3,w,d:d-3}
+  const upper=family==='terraces'?{x:x+3,z:z+5,w:w-3,d:d-5}:
+    family==='arcade'?{x,z:z+5,w,d:d-5}:{x:x+1,z:z+3,w:w-2,d:d-3}
+  const height=18
+  function plantPot(px,py,pz) {
+    return a.transaction(()=>{
+      const pot=a.take(p=>p.block&&p.w===1&&p.d===1&&p.h===3,['brown','darkTan',...trim])
+      const leaves=a.take(p=>p.plant&&p.w===1&&p.d===1&&catalog[p.id].studs,greens)
+      if(!pot||!leaves) return
+      return [a.place(pot,px,py,pz),a.place(leaves,px,py+3,pz)]
+    })
+  }
+  function shell(box,y,module,ground=false) {
+    const {x,z,w,d}=box,back=z+d-1
+    const cells=[...rect(x,z,w,1),...rect(x,back,w,1),...rect(x,z+1,1,d-2),...rect(x+w-1,z+1,1,d-2)]
+    const openings=[]
+    if(ground) {
+      const start=x+Math.floor((w-4)/2)
+      const door=a.take(p=>p.id==='60596',trim)
+      if(door) {
+        const part=a.place(door,start,y,z)
+        const leaf=a.take(p=>['60623','92589'].includes(p.id),[door.color,...body])
+        openings.push({x:start,z,w:4,parts:[part,...(leaf?[[...a.place(leaf,start,y,z),'pane']]:[])]})
+      } else {
+        const arch=a.take(p=>p.arch&&p.w===4&&p.h===3,trim)
+        openings.push({x:start,z,w:4,parts:arch?[a.place(arch,start,y+15,z)]:[]})
+      }
+    }
+    const edges=ground?[[x+1,z,Math.floor((w-4)/2)-1],[x+Math.ceil((w+4)/2)+1,z,Math.floor((w-4)/2)-1]]:
+      [[x+1,z,Math.floor(w/2)-1],[x+Math.floor(w/2)+1,z,Math.ceil(w/2)-2]]
+    if(d>=7) edges.push([x+Math.floor((w-4)/2),back,4])
+    for(const [px,pz,maxWidth] of edges) {
+      const frameColors=trim
+      const bare=p=>p.window&&p.w<=maxWidth&&p.h<=height-3
+      const frame=a.take(p=>bare(p)&&p.w>=3&&a.take(part=>part.id===glazingIds[p.id],['glass','glassCyan','glassBlue']),frameColors)
+        ??a.take(bare,frameColors)
+      if(!frame) continue
+      const sill=ground?3:6
+      const part=a.place(frame,px,y+sill,pz)
+      const pane=a.take(p=>p.id===glazingIds[frame.id],['glass','glassCyan','glassBlue'])
+      const head=a.stack(rect(px,pz,frame.w,1),y+sill+frame.h,height-frame.h-sill,trim)
+      const foot=a.stack(rect(px,pz,frame.w,1),y,sill,body)
+      if(!head||!foot) return false
+      openings.push({x:px,z:pz,w:frame.w,parts:[...foot,part,...(pane?[[...a.place(pane,px,y+sill,pz),'pane']]:[]),...head]})
+    }
+    const plain=cells.filter(([px,pz])=>!openings.some(o=>pz===o.z&&px>=o.x&&px<o.x+o.w))
+    const walls=a.stack(plain,y,height,body)
+    if(!walls) return false
+    const lintel=a.layer(cells,p=>p.plate,trim,y+height,false)??a.layer(cells,p=>p.plate,structure,y+height,false)
+    if(!lintel) return false
+    a.step(ground?'Соберите первый этаж с центральным входом':'Возведите стены съёмного этажа','wall',walls,{module})
+    for(const opening of openings) a.step('Поставьте раму, вставку и перемычку','wall',opening.parts,{module,cut:opening.z===z})
+    a.step('Перевяжите фасад карнизом','wall',lintel,{module})
+    return true
+  }
+  function layFurniture(box,y,module,well) {
+    const names=buildingType(options.type)?.stock??(options.type==='book'?['Стеллаж для книг','Стол читателя']:
+      ['bakery','cafe'].includes(options.type)?['Прилавок','Станция обслуживания']:['Скамья у окна','Стол'])
+    for(const [i,px] of [box.x+1,box.x+box.w-3].entries()) {
+      const pz=box.z+box.d-3
+      if(well&&px+2>well.x&&px<well.x+2&&pz>=well.z-1&&pz<well.z+7) continue
+      const legs=a.stack(rect(px,pz,2,1),y,3,body)
+      if(!legs) continue
+      const cap=a.take(p=>p.tile&&p.w===2&&p.d===1,trim)
+      a.step('Соберите мебель · '+names[i],'interior',[...legs,...(cap?[a.place(cap,px,y+3,pz)]:[])],{module,object:names[i]})
+    }
+  }
+  const street=[]
+  for(let pz=z;pz<z+3;pz++) for(let px=x;px<x1;) {
+    // Keep the back edge of the paving clear for furniture and facade details.
+    if(pz===z+2&&(px<x+3||px>=x1-3)) {px++;continue}
+    const nextEdge=pz===z+2?x1-3:x1-1
+    const tile=a.take(p=>p.tile&&p.d===1&&p.w<=Math.min(4,nextEdge-px),[palette.base,'gray','darkTan','tan','dark',palette.roof])
+    if(!tile) {px++;continue}
+    street.push(a.place(tile,px,pad.top,pz))
+    px+=tile.w
+  }
+  a.step('Замостите площадку перед входом','site',street)
+  if(!shell(lower,pad.top,'ground',true)) return
+  const shopfront=[...(plantPot(x+2,pad.top,z+2)??[]),...(plantPot(x1-3,pad.top,z+2)??[])]
+  a.step('Поставьте цветочные вазоны на тротуаре','site',shopfront)
+  const floorY=pad.top+height+1
+  const floorCells=rect(lower.x,lower.z,lower.w,lower.d)
+  const stair=upper.w>=13&&upper.d>=10?a.transaction(()=>{
+    const sx=upper.x+1,sz=upper.z+1
+    const treads=[]
+    for(let i=0;i<6;i++) {
+      const tread=a.stack(rect(sx,sz+i,2,1),pad.top,(i+1)*3,body)
+      if(!tread) return
+      treads.push(...tread)
+    }
+    const remaining=floorCells.filter(([px,pz])=>px<sx||px>=sx+2||pz<sz||pz>=sz+6)
+    const floor=a.slab(remaining,floorY,structure)
+    return floor&&{x:sx,z:sz,deck:floor,treads}
+  }):null
+  if(stair) a.step('Соберите лестницу к съёмному этажу','stair',stair.treads)
+  layFurniture(lower,pad.top,'ground',stair)
+  const deck=stair?.deck??a.slab(floorCells,floorY,structure,true)
+  if(!deck) return
+  a.step('Свяжите перекрытие и площадку террасы','floor',deck.parts,{module:'upper'})
+  if(!shell(upper,deck.top,'upper')) return
+  layFurniture(upper,deck.top,'upper',stair)
+  if(upper.z>lower.z) {
+    const terrace=[]
+    for(const start of [lower.x+1,lower.x+Math.floor(lower.w/2)+1]) {
+      const fence=a.take(p=>p.fence&&p.w<=Math.floor(lower.w/2)-2,trim)
+      if(fence) terrace.push(a.place(fence,start,deck.top,lower.z))
+    }
+    if(!terrace.length) {
+      const rail=a.stack(rect(lower.x+1,lower.z,lower.w-2,1),deck.top,3,trim)
+      if(rail) terrace.push(...rail)
+    }
+    a.step('Оградите террасу над входом','wall',terrace,{module:'upper'})
+    const terracePots=[...(plantPot(upper.x,deck.top,upper.z-1)??[]),
+      ...(plantPot(upper.x+upper.w-1,deck.top,upper.z-1)??[])]
+    a.step('Озелените террасу','interior',terracePots,{module:'upper',object:'Вазоны на террасе'})
+  }
+  const roofY=deck.top+height+1
+  const roofCells=rect(upper.x,upper.z,upper.w,upper.d)
+  const roof=a.slab(roofCells,roofY,trim,true)
+  if(!roof) return
+  a.step('Перевяжите съёмную кровлю','roof',roof.parts,{module:'roof'})
+  const cornice=[]
+  for(let px=upper.x;px<upper.x+upper.w;) {
+    const tile=a.take(p=>p.tile&&p.d===1&&p.w<=Math.min(4,upper.x+upper.w-px),trim)
+    if(!tile) break
+    cornice.push(a.place(tile,px,roof.top,upper.z))
+    px+=tile.w
+  }
+  a.step('Соберите карниз и отделку крыши','roof',cornice,{module:'roof'})
+  if(upper.d>=5&&upper.w>=10) {
+    const skylight=a.transaction(()=>{
+      const px=upper.x+Math.floor((upper.w-4)/2),pz=upper.z+2
+      const tallWindow=a.take(p=>p.window&&p.w===4&&p.h<=9,trim)
+      if(!tallWindow) return
+      const shape=rect(px,pz+1,4,2)
+      const surround=a.stack(shape,roof.top,tallWindow.h,trim)
+      const lid=surround&&a.layer(rect(px,pz,4,3),p=>p.plate,trim,roof.top+tallWindow.h,true)
+      if(!lid) return
+      const frame=a.place(tallWindow,px,roof.top,pz)
+      const pane=a.take(p=>p.id===glazingIds[tallWindow.id],['glass','glassCyan','glassBlue'])
+      return [...surround,frame,...(pane?[[...a.place(pane,px,roof.top,pz),'pane']]:[]),...lid]
+    })
+    if(skylight) a.step('Соберите световой фонарь на крыше','roof',skylight,{module:'roof'})
+  }
+  function addSideGarden() {
+    if(pad.top!==2) return 0
+    for(const width of [12,10,8,6]) {
+      if(x1+width>options.width) continue
+      const garden=a.transaction(()=>{
+        const link=a.take(p=>p.plate&&p.w===2&&p.d===2,structure)
+        if(!link) return
+        const bridge=a.place(link,x1-1,pad.top,z)
+        const surface=a.slab(rect(x1,z,width,d),0,[...greens,...structure])
+        if(surface?.top!==pad.top) return
+        return {bridge,surface}
+      })
+      if(!garden) continue
+      a.step('Пристройте садовый двор и соедините основания','site',[...garden.surface.parts,garden.bridge])
+      const paving=[]
+      for(let px=x1+1;px<x1+width-1;px++) {
+        const tile=a.take(p=>p.tile&&p.w===1&&p.d===1,['gray','darkTan','tan',...trim])
+        if(tile) paving.push(a.place(tile,px,pad.top,z+1))
+      }
+      a.step('Выложите дорожку на соседнем участке','site',paving)
+      const plantSpots=[[x1+1,z+3],[x1+width-2,z+3]]
+      if(width>=8) plantSpots.push([x1+width-2,z+d-2])
+      const plants=plantSpots
+        .flatMap(([px,pz])=>plantPot(px,pad.top,pz)??[])
+      a.step('Расставьте растения по краям двора','site',plants)
+      const seat=a.stack(rect(x1+2,z+4,width-4,1),pad.top,3,body)
+      if(seat) a.step('Сделайте длинную скамью в саду','interior',seat,{object:'Садовая скамья'})
+      const pavilion=a.transaction(()=>{
+        const px=x1+1,pz=z+d-4
+        const supports=a.stack([[px,pz],[px+3,pz],[px,pz+2],[px+3,pz+2]],pad.top,6,trim)
+        if(!supports) return
+        const cover=a.slab(rect(px,pz,4,3),pad.top+6,trim)
+        if(!cover) return
+        return [...supports,...cover.parts]
+      })
+      if(pavilion) a.step('Накройте беседку у садовой скамьи','site',pavilion)
+      return width
+    }
+    return 0
+  }
+  const garden=a.transaction(()=>{
+    const width=addSideGarden()
+    return options.partLimit&&a.partCount()>options.partLimit?0:width
+  },true)
+  const shape=family==='terraces'?'Модульный дом с террасой':family==='arcade'?'Городской дом с витринами':
+    family==='workshop'?'Двухэтажная мастерская':'Дом с верхней галереей'
+  const plan=a.output(family,'terrace',roofY,'жилой этаж/'+family+'/'+w+'/'+d+'/'+garden,shape+(garden?' и двором':''))
+  return plan&&{...plan,bounds:{...bounds,x1:x1+garden},floorY,floors:2,stair:Boolean(stair)}
+}
+
+function courtyardStockPlan(entries,options,palette,size) {
+  const bounds=structureBounds(options,size)
+  const {x0:x,z0:z,x1,z1}=bounds,{w,d}=size
+  const a=draft(entries,palette,bounds,options.partLimit,[],true)
+  const body=[palette.wall,palette.base,palette.roof]
+  const backing=distinct([...body,...neutral,...entries.filter(p=>p.plate&&!isTransparent(p.color)).map(p=>p.color)])
+  const pad=a.slab(rect(x,z,w,d),0,backing,true)
+  if(!pad) return
+  a.step('Перевяжите пластины основания двора','site',pad.parts)
+  const y=pad.top,h=12,pz=z+3
+  const hallWidth=w-4
+  const pillars=[x+1,x+Math.floor(hallWidth/2),x+hallWidth-2]
+  const side=rect(x+1,pz+1,1,d-6)
+  const posts=[...pillars.flatMap(px=>[[px,pz],[px,z1-2]]),...side]
+  const structure=a.stack(posts,y,h,body)
+  if(!structure) return
+  a.step('Соберите колоннаду и опоры галереи','wall',structure)
+  const wall=a.stack(rect(x+2,z1-2,hallWidth-4,1).filter(([px])=>!pillars.includes(px)),y,6,body)
+  if(wall) a.step('Поставьте низкую стену вдоль галереи','wall',wall)
+  const bay=a.slab(rect(x+1,pz,hallWidth-2,d-4),y+h,backing)
+  if(!bay) return
+  a.step('Перевяжите края навеса поперёк колонн','roof',bay.parts,{module:'roof'})
+  const edge=[]
+  for(let px=x+1;px<x+hallWidth-1;) {
+    const tile=a.take(p=>p.tile&&p.d===1&&p.w<=Math.min(4,x+hallWidth-1-px),body)
+    if(!tile) break
+    edge.push(a.place(tile,px,bay.top,pz))
+    px+=tile.w
+  }
+  a.step('Выложите карниз галереи','roof',edge,{module:'roof'})
+  const paving=[]
+  for(let row=z;row<z+3;row++) for(let col=x;col<x1;) {
+    const tile=a.take(p=>p.tile&&p.d===1&&p.w<=Math.min(4,x1-col),[palette.base,'gray','darkTan','dark','tan',...body])
+    if(!tile) {col++;continue}
+    paving.push(a.place(tile,col,y,row))
+    col+=tile.w
+  }
+  a.step('Замостите подход к галерее','site',paving)
+  for(const [i,col] of [x1-3,x1-2].entries()) {
+    const soil=a.stack(rect(col,pz+1,1,d-6),y,3,body)
+    if(!soil) continue
+    a.step('Разбейте приподнятую клумбу','site',soil)
+    const planting=[]
+    for(let pz1=pz+1+i;pz1<z1-2;pz1+=2) {
+      const plant=a.take(p=>p.plant&&p.w===1&&p.d===1,['leafGreen','green','olive','pink','yellow','white',...body])
+      if(plant) planting.push(a.place(plant,col,y+3,pz1))
+    }
+    a.step('Посадите цветы вдоль двора','site',planting)
+  }
+  const bench=a.stack(rect(x+2,pz+3,4,1),y,3,body)
+  if(bench) a.step('Поставьте длинную садовую скамью','interior',bench,{object:'Садовая скамья'})
+  return a.output('courtyard','terrace',y+h,'галерея и двор/'+w+'/'+d,'Крытая галерея и садовый двор')
+}
+
 export function stockPlanner(options,stock,reference) {
   const entries=stockParts(stock)
   const palettes=paletteChoices(entries,options.style,reference)
@@ -528,7 +802,30 @@ export function stockPlanner(options,stock,reference) {
       }
     }
   }
-  return {plans}
+  function* modular(family,seed) {
+    if(area<630) return
+    const sizes=[[28,20],[24,18],[22,16],[20,16],[18,14],[18,12],[16,12],[16,10],[14,11],[14,10],[12,10]]
+    const choices=palettes.ordinary.slice(0,6)
+    const start=seed%Math.min(3,choices.length)
+    for(const [w,d] of sizes) {
+      if(w>options.width||d>options.depth||w*d*3>area*1.65) continue
+      for(const palette of [...choices.slice(start),...choices.slice(0,start)]) {
+        const plan=modularStockPlan(entries,options,palette,{w,d},family)
+        if(plan) {yield plan; break}
+      }
+    }
+  }
+  function* courtyards() {
+    if(area<450) return
+    for(const [w,d] of [[24,16],[20,14],[18,12],[16,12],[14,10]]) {
+      if(w>options.width||d>options.depth||w*d*2>area*1.5) continue
+      for(const palette of palettes.ordinary.slice(0,4)) {
+        const plan=courtyardStockPlan(entries,options,palette,{w,d})
+        if(plan) {yield plan;break}
+      }
+    }
+  }
+  return {plans,modular,courtyards}
 }
 
 export function rankedStockFamilies(options,history,intent,seed) {

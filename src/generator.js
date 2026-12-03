@@ -17,6 +17,8 @@ import {rankedStockFamilies,stockPlanner} from './stock-structures.js'
 import {validateSitePlan} from './site-plan.js'
 import {buildingType,types} from './building-types.js'
 import {architecturalPlans} from './architectural-plan.js'
+import {selectedFixtureCommand,workshopCommands} from './workshop.js'
+import {fixturePin,roomAt,roomPresets} from './room-layout.js'
 export {colors,types}
 export const styles = { old:'Европейская классика', modern:'Городской модерн', coastal:'Приморский город' }
 const palettes = {
@@ -160,7 +162,7 @@ function finishForReference(recipe,theme) {
   return compatible.sort((a,b)=>score(b[1])-score(a[1]))[0]?.[0]
 }
 
-export function newSceneVariant(options,history=[],{current,intent='generate',nextSeed=()=>crypto.getRandomValues(new Uint32Array(1))[0]}={}) {
+export function newSceneVariant(options,history=[],{current,intent='generate',composedInterior=false,nextSeed=()=>crypto.getRandomValues(new Uint32Array(1))[0]}={}) {
   const recent=history.filter(variant=>[5,6,7,8].includes(variant.version)&&!variant.stockOnly&&!variant.design?.ownedPlan)
   const signatures=new Set(recent.map(variant=>variant.signature))
   const previous=[5,6,7,8].includes(current?.version)&&!current.design.ownedPlan?current:recent.at(-1)
@@ -250,6 +252,7 @@ export function newSceneVariant(options,history=[],{current,intent='generate',ne
       : ''
     const form=Math.floor(rng()*24)
     const design={...parameters(options,seed),scheme,streetPlan,reference:reference?.number,form,exteriorDetail:2}
+    if(composedInterior) design.composedInterior=true
     if(direction) design.direction=options.direction
     if(layout&&scheme===preferred) design.referenceLayout=pinned.number
     if(formProfile) design.formProfile=formProfile
@@ -357,7 +360,8 @@ export function parameters(options,seed) {
 export function newArchitecturalModel(rawOptions,history=[],{current,intent='generate',stock,nextSeed=()=>crypto.getRandomValues(new Uint32Array(1))[0]}={}) {
   const options=normalize(rawOptions)
   if(options.reference||options.buildingForm||options.photoRoof||['cabin','wharf'].includes(options.architecture)) {
-    const model=build(options,newSceneVariant(options,history,{current,intent,nextSeed}))
+    const variant=newSceneVariant(options,history,{current,intent,nextSeed,composedInterior:true})
+    const model=build(options,variant)
     if(stock&&compareStock(inventory(model.parts),stock).missing) throw Error('Для этого проекта не хватает деталей.')
     return stock?{...model,variant:{...model.variant,stockOnly:true}}:model
   }
@@ -384,7 +388,8 @@ export function newArchitecturalModel(rawOptions,history=[],{current,intent='gen
   const previousOutlines=past.map(variant=>variant.design.blueprint.outline).filter(Boolean)
   const candidates=previousPlan?[previousPlan]:plans.filter(plan=>!used.has(plan.fingerprint)).map(plan=>({plan,
     rank:(seenLayouts.get(plan.layout)??0)*2+(intent==='different'&&plan.layout===last?.design.blueprint.layout?18:0)+
-      Math.abs(plan.fit-0.53)*2+noise()*0.55-4*Math.min(1,...previousOutlines.map(outline=>silhouetteDistance(plan.outline,outline)))}))
+      Math.abs(plan.fit-0.53)*2+noise()*0.55-4*Math.min(1,...previousOutlines.map(outline=>silhouetteDistance(plan.outline,outline)))-
+      Number(options.type==='bakery'&&plan.layout==='corner'&&options.depth>=28)*0.9}))
     .sort((a,b)=>a.rank-b.rank).map(item=>item.plan)
   let failure
   const checked=new Set()
@@ -394,7 +399,7 @@ export function newArchitecturalModel(rawOptions,history=[],{current,intent='gen
     checked.add(signature)
     const design={...parameters(options,seed),scheme:plan.scheme,streetPlan:plan.streetPlan,form:plan.phase+plan.band*3,
       layout:plan.volumes[0].entry<0.5?1:0,stairChoice:plan.layout==='gallery'?'straight':plan.layout==='court'?'turn':undefined,
-      exteriorDetail:2,spacePlan:1,atticPlan:1,interiorPlan:options.width*options.depth>=480?1:0,
+      exteriorDetail:2,spacePlan:1,atticPlan:1,composedInterior:true,interiorPlan:options.width*options.depth>=480?1:0,
       blueprint:{...plan,key}}
     if(options.direction) design.direction=options.direction
     if(options.facadeStyle) design.styleProfile=options.facadeStyle
@@ -412,6 +417,7 @@ export function newArchitecturalModel(rawOptions,history=[],{current,intent='gen
       if(options.partLimit&&model.parts.length>options.partLimit) continue
       if(stock&&compareStock(inventory(model.parts),stock).missing) continue
       if(plan.bridge&&!model.skybridge) continue
+      if(model.lift?.blocked.length) continue
       if(!model.interiors.some(interior=>interior.building===model.houses[0].id&&interior.floor===0&&interior.objects.length)) continue
       const silhouette=lotSilhouette(model)
       if(!previousPlan&&silhouettes.has(silhouette)) continue
@@ -515,17 +521,31 @@ export function newOwnedModel(rawOptions,stock,history=[],seed=crypto.getRandomV
     const variant={version:8,seed,stockOnly:true,design:{scheme:'house',palette:0,ownedPlan:plan},
       signature,stockOutline,stockFamily:plan.family??'house'}
     let model
-    try { model=build(options,variant) }
+    try { model=build({...options,floors:plan.floors??1},variant) }
     catch { return }
     if(compareStock(inventory(model.parts),stock).missing) return
     if(!seen.has(signature)&&!outlines.has(stockOutline)) return model
     repeated??=model
   }
-  for(const family of rankedStockFamilies(options,history,intent,seed)) {
-    for(const plan of planner.plans(family,seed)) {
-      const next=candidate(plan)
-      if(next) return next
+  const families=rankedStockFamilies(options,history,intent,seed)
+  const previousFamilies=new Set(intent==='different'?history.map(item=>item.stockFamily):[])
+  const modularFamilies=['terraces','arcade','workshop','pavilion']
+  function* plansFor(group,courtyard) {
+    for(const family of group) {
+      if(modularFamilies.includes(family)) yield* planner.modular(family,seed)
     }
+    if(courtyard) yield* planner.courtyards()
+    for(const family of group) yield* planner.plans(family,seed)
+  }
+  const newFamilies=families.filter(family=>!previousFamilies.has(family))
+  const usedFamilies=families.filter(family=>previousFamilies.has(family))
+  function* rankedPlans() {
+    yield* plansFor(newFamilies,!previousFamilies.has('courtyard'))
+    yield* plansFor(usedFamilies,previousFamilies.has('courtyard'))
+  }
+  for(const plan of rankedPlans()) {
+    const next=candidate(plan)
+    if(next) return next
   }
   if(!repeated) for(const plan of ownedPlans(options,stock,seed,layout)) {
     const next=candidate(plan)
@@ -990,7 +1010,7 @@ export function inventory(parts) {
   return [...grouped.values()].sort((a,b)=>b.count-a.count)
 }
 
-const roofChoices=['gable','hip','terrace','shed','setback','split','lantern','snow']
+const roofChoices=['gable','hip','terrace','shed','setback','split','lantern','snow','mansard']
 const tablePattern=/столик|Место для посетителя/
 
 function roofRequest(words,house) {
@@ -1002,9 +1022,9 @@ function roofRequest(words,house) {
     if(/фонар|остекл/.test(words)) return 'lantern'
     if(/снег/.test(words)) return 'snow'
     if(/фронтон/.test(words)) return 'split'
-    if(/мансард/.test(words)) return 'setback'
+    if(/мансард/.test(words)) return 'mansard'
   }
-  if(/смен|замен|друг/.test(words)) {
+  if(/смен|помен|замен|друг/.test(words)) {
     if(!house.recipe) return house.roof==='flat'?'gable':'flat'
     const start=roofChoices.indexOf(house.roof)+1
     return [...roofChoices.slice(start),...roofChoices.slice(0,start)]
@@ -1117,10 +1137,254 @@ function editSceneVariant(options,original,region,words,{houseId,floor=0}={}) {
   return {model}
 }
 
+function editWorkshop(options,original,region,message,scope={}) {
+  const {houseId,floor=0,isLocked,initialModel,selected}=scope
+  if(selected) {
+    const command=selectedFixtureCommand(message,selected)
+    if(command) return editInteriorLayout(options,original,scope,command)
+  }
+  const commands=workshopCommands(message,region)
+  if(!commands.length) return {error:'Напишите, что изменить.'}
+  const unknown=commands.find(command=>command.action==='unknown')
+  if(unknown) return {error:'Уточните «'+unknown.words+'». Например, «перенеси вход вправо», «добавь две полки на втором этаже» или «покрась крышу в синий».'}
+  let current=initialModel??build(options,original)
+  const changes=[]
+  for(const command of commands) {
+    const targetId=command.houseId??houseId??(current.houses.length===1?current.houses[0].id:null)
+    const house=current.houses.find(candidate=>candidate.id===targetId)
+    if(!house) return {error:targetId?'В этой постройке нет указанного дома.':'Укажите дом в команде или выберите его в мастерской.'}
+    const level=command.floor??(command.region==='interior'?floor:0)
+    if(isLocked?.(targetId,command.region)) return {error:house.label+' · выбранная часть закреплена.'}
+    const base=current.variant.design
+    const edit={...base.houseEdits?.[targetId]}
+    const floorEdit={...edit.floors?.[level]}
+    const plans=current.interiors.filter(plan=>plan.building===targetId&&plan.floor===level)
+    const plan=plans.find(plan=>plan.section!=='wing')??plans[0]
+    if(command.region==='interior'&&!plan) return {error:'На указанном этаже нет помещения для правки.'}
+    if(command.region==='interior'&&plan.zones?.some(room=>room.locked)&&!['floor','legacy'].includes(command.action)) {
+      return {error:'На этаже есть закреплённая комната. Выберите предмет или комнату для точечной правки.'}
+    }
+    let description, expected, previousPosition, previousWindows
+    if(command.action==='legacy'||command.action==='entry'&&!command.side) {
+      const result=editSceneVariant(options,current.variant,command.region,command.words,{houseId:targetId,floor:level})
+      if(result.error) return {error:result.error}
+      if(result.model.lift?.blocked.length>(current.lift?.blocked.length??0)) {
+        return {error:'Эта правка мешает поднять съёмный модуль. Попробуйте другую конструкцию.'}
+      }
+      current=result.model
+      changes.push({region:command.region,houseId:targetId,floor:level,title:command.words})
+      continue
+    }
+    if(command.region==='facade'||command.region==='roof') {
+      if(command.action==='entry') {
+        if(house.roof==='aframe'||house.bounds.x1-house.bounds.x0<8) return {error:'У этого фасада вход закреплён конструкцией.'}
+        edit.entry={left:0,right:1,center:'center'}[command.side]
+        description='Положение входа'
+      } else if(command.action==='windows') {
+        if(house.shape||house.roof==='aframe'||level>=house.floors) return {error:'На этой стене изменение проёмов недоступно.'}
+        const old=edit.windows?.[level]??{}
+        edit.windows={...edit.windows,[level]:{...old,[command.face]:(old[command.face]??0)+command.delta}}
+        previousWindows=windowCount(current,house,level,command.face)
+        description=command.delta>0?'Добавлены окна':'Убраны окна'
+      } else if(command.action==='facade') {
+        if(!house.recipe||house.roof==='aframe') return {error:'Для этого дома доступны правки цвета фасада.'}
+        edit.facade=command.facade
+        description='Оформление окон и фасада'
+      } else {
+        const key=command.region==='roof'?'roofColor':command.action==='doorColor'?'doorColor':
+          command.action==='frame'?'frameColor':'wallColor'
+        if(command.region==='facade'&&command.floor!==undefined&&key!=='doorColor') {
+          if(level<0||level>=house.floors) return {error:'У выбранного дома нет такого этажа.'}
+          edit.facadeColors={...edit.facadeColors,[level]:{...edit.facadeColors?.[level],[key]:command.color}}
+        } else {
+          if(key==='doorColor'&&command.floor>0) return {error:'Выберите входную дверь на первом этаже.'}
+          edit[key]=command.color
+        }
+        description=command.region==='roof'?'Цвет крыши':command.action==='doorColor'?'Цвет двери':
+          command.action==='frame'?'Цвет оконных рам':'Цвет стен'
+      }
+    } else if(command.region==='site') {
+      const garden={...edit.site}
+      garden[command.plot]=command.action==='remove'?false:{location:command.location}
+      edit.site=garden
+      description=command.action==='remove'?'Убрано с участка':'Добавлено на участок'
+    } else if(command.action==='floor') {
+      floorEdit.flooring=command.flooring
+      floorEdit.floorMotif=command.motif??null
+      floorEdit.floorColor=command.color??null
+      description='Покрытие пола'
+    } else if(command.action==='refurnish'||command.action==='clear') {
+      if(plan.attic) floorEdit.layout=1-(floorEdit.layout??base.layout)
+      else {
+        floorEdit.redecorate=((floorEdit.redecorate??base.blueprint?.phase??base.form??0)+1)%3
+        floorEdit.layout=1-(floorEdit.layout??base.layout)
+        floorEdit.fixtures={reset:command.action==='clear',items:{}}
+      }
+      description=command.action==='clear'?'Освобождён этаж':'Новая расстановка мебели'
+    } else {
+      if(plan.attic) return {error:'Для чердака доступна команда «переставь мебель».'}
+      const {fixture,label,action}=command
+      const items=plan.objects.filter(object=>object.key===fixture)
+      const prior=items.length||plan.objects.filter(object=>legacyFixture(fixture,object.name)).length
+      const setting={...floorEdit.fixtures?.items?.[fixture]}
+      if(action==='move'||action==='recolor') {
+        if(!prior) return {error:'На этаже нет объекта «'+label+'». Сначала добавьте его.'}
+        if(action==='move'&&!command.location) {
+          const first=items[0]??plan.objects.find(object=>legacyFixture(fixture,object.name))
+          command.location=first.z+first.d/2<plan.usable.z+plan.usable.d/2?'back':'front'
+        }
+      }
+      expected=action==='add'?prior+command.count:action==='remove'?Math.max(0,prior-command.count):
+        action==='set'?command.count:prior
+      if(expected>12) return {error:'Для одного типа мебели укажите до 12 предметов на этаж.'}
+      if(action==='remove'&&!prior) return {error:'На этом этаже нет объекта «'+label+'».'}
+      setting.count=expected
+      if(command.location) setting.location=command.location
+      if(command.color) setting.color=command.color
+      if(action==='move') previousPosition=items.map(({x,z})=>x+','+z).join('|')
+      const authored=plan.objects.filter(object=>object.key)
+      const pins=authored.length?authored.filter(object=>object.key!==fixture||action!=='move')
+        .map(({x,z,w,d,key,rotated})=>({x,z,w,d,key,rotated})):undefined
+      floorEdit.fixtures={...floorEdit.fixtures,pins,items:{...floorEdit.fixtures?.items,[fixture]:setting}}
+      description=label+' · '+expected
+    }
+    if(command.region==='interior') {
+      if(floorEdit.fixtures&&floorEdit.layouts?.main) {
+        floorEdit.layouts={...floorEdit.layouts,main:{...floorEdit.layouts.main,fixtures:floorEdit.fixtures}}
+      }
+      edit.floors={...edit.floors,[level]:floorEdit}
+    }
+    const design={...base,houseEdits:{...base.houseEdits,[targetId]:edit}}
+    const next=build(options,{...current.variant,design,signature:JSON.stringify(design)})
+    if(next.lift?.blocked.length>(current.lift?.blocked.length??0)) {
+      return {error:'Эта правка мешает поднять съёмный модуль. Выберите другое место или форму.'}
+    }
+    if(previousWindows!==undefined) {
+      const placed=windowCount(next,next.houses.find(candidate=>candidate.id===targetId),level,command.face)
+      if(placed===previousWindows) return {error:command.delta>0?'На этой стене тесно для дополнительного окна.':'На указанной стене нет окон.'}
+      if(command.delta>0&&placed-previousWindows<command.delta) {
+        return {error:'На указанной стене есть место только для '+(placed-previousWindows)+' дополнительных окон.'}
+      }
+    }
+    if(command.region==='site'&&command.action==='add'&&
+      !next.siteUse?.plots.some(plot=>plot.house===targetId&&plot.kind===command.plot)) {
+      return {error:'У выбранного дома мало свободного места на участке для этой правки.'}
+    }
+    if(expected!==undefined) {
+      const target=next.interiors.find(item=>item.building===targetId&&item.floor===level&&item.section!=='wing')
+      const placed=target?.objects.filter(object=>object.key===command.fixture)??[]
+      if(placed.length!==expected) return {error:'Помещается '+placed.length+' из '+expected+' с проходами и доступом к дверям.'}
+      if(previousPosition===placed.map(({x,z})=>x+','+z).join('|')) return {error:'Предмет уже стоит в ближайшем доступном месте.'}
+    }
+    if(next.parts.length===current.parts.length&&next.parts.every((part,index)=>{
+      const old=current.parts[index]
+      return ['id','color','x','y','z','rotation'].every(key=>old[key]===part[key])
+    })) return {error:'В модели уже такой вариант или для правки маловато места.'}
+    current=next
+    changes.push({region:command.region,houseId:targetId,floor:level,title:description})
+  }
+  if(options.partLimit&&current.parts.length>options.partLimit) return {error:'Правки превышают лимит деталей.'}
+  return {model:current,changes}
+}
+
+export function editInteriorLayout(options,original,scope,change) {
+  if(original.stockOnly||scope.isLocked?.(scope.houseId,'interior')) return {error:'Интерьер закреплён конструкцией или настройками проекта.'}
+  const {houseId,floor=0}=scope
+  const section=scope.section??'main'
+  const before=scope.initialModel??build(options,original)
+  const plan=before.interiors.find(plan=>plan.building===houseId&&plan.floor===floor&&plan.section===section)
+  if(!plan?.zones?.length) return {error:'Для этой планировки редактор комнат недоступен.'}
+  const base=original.design,houseEdit={...base.houseEdits?.[houseId]}
+  const floorEdit={...houseEdit.floors?.[floor]}
+  const layout={...floorEdit.layouts?.[section]}
+  let target
+  let pins=plan.objects.filter(object=>object.key).map(fixturePin)
+  let room
+  if(scope.selected) {
+    target=plan.objects.find(object=>object.key===scope.selected.key&&object.x===scope.selected.x&&object.z===scope.selected.z)
+    if(!target) return {error:'Выберите предмет заново на модели или плане.'}
+    room=plan.zones.find(room=>room.id===target.roomId)??roomAt(plan,target.x,target.z)
+  } else room=plan.zones.find(room=>room.id===scope.roomId)
+  const {action}=change
+  const affected=new Set()
+  let item,description
+  if(action==='partition') {
+    if(plan.zones.length!==2) return {error:'Перегородка доступна между двумя комнатами одного этажа.'}
+    if(plan.zones.some(room=>room.locked)) return {error:'Снимите закрепление комнаты перед переносом перегородки.'}
+    const ratio=Number(change.ratio)
+    if(!Number.isFinite(ratio)||ratio<0.32||ratio>0.68) return {error:'Выберите положение перегородки от 32 до 68%.'}
+    layout.divider=ratio
+    layout.partition=Boolean(change.door)
+    for(const zone of plan.zones) affected.add(zone.id)
+    description=change.door?'Перегородка с дверью':'Новая граница комнат'
+  } else if(action==='room'||action==='lock') {
+    if(!room) return {error:'Выберите комнату.'}
+    if(room.locked&&action!=='lock') return {error:'Комната закреплена. Снимите закрепление перед правкой.'}
+    const saved={...layout.rooms?.[room.id]}
+    if(action==='lock') {
+      saved.locked=!room.locked
+      description=saved.locked?'Комната закреплена':'Комната откреплена'
+    } else {
+      if(change.preset&&!Object.hasOwn(roomPresets,change.preset)) return {error:'Выберите назначение комнаты из списка.'}
+      saved.preset=change.preset??saved.preset
+      saved.variant=change.variant??((saved.variant??0)+1)%3
+      affected.add(room.id)
+      description=roomPresets[saved.preset]?.[0]??room.label
+    }
+    layout.rooms={...layout.rooms,[room.id]:saved}
+  } else {
+    if(!target?.key) return {error:'Выберите предмет обстановки в 3D или на плане.'}
+    if(room?.locked) return {error:'Этот предмет находится в закреплённой комнате.'}
+    const targetPin=pins.find(pin=>pin.key===target.key&&pin.x===target.x&&pin.z===target.z)
+    pins=pins.filter(pin=>pin!==targetPin)
+    if(action==='recolor') pins.push({...targetPin,color:change.color})
+    if(action==='move'||action==='replace') {
+      const location=change.location??(target.z<plan.usable.z+plan.usable.d/2?'back':'front')
+      item={key:change.key??target.key,roomId:room?.id,location,alternate:change.alternate,color:target.color}
+    }
+    description=target.name
+  }
+  pins=pins.filter(pin=>!affected.has(pin.roomId))
+  if(action!=='lock') layout.fixtures={pins,targeted:{regenerate:[...affected],item}}
+  floorEdit.layouts={...floorEdit.layouts,[section]:layout}
+  houseEdit.floors={...houseEdit.floors,[floor]:floorEdit}
+  const design={...base,houseEdits:{...base.houseEdits,[houseId]:houseEdit}}
+  const next=build(options,{...original,design,signature:JSON.stringify(design)})
+  const revised=next.interiors.find(plan=>plan.building===houseId&&plan.floor===floor&&plan.section===section)
+  const equal=(a,b)=>a.key===b.key&&a.x===b.x&&a.z===b.z&&a.w===b.w&&a.d===b.d
+  if(action!=='lock'&&pins.some(pin=>!revised.objects.some(object=>equal(pin,object)))) {
+    return {error:'Правка перекрывает проход или затрагивает соседнюю обстановку.'}
+  }
+  if(change.door&&!revised.partition) return {error:'На выбранной границе мало места для двери и подхода к ней.'}
+  if(affected.size&&[...affected].some(id=>!revised.objects.some(object=>object.roomId===id))) {
+    return {error:'Для обстановки в одной из комнат мало места. Измените её размер.'}
+  }
+  if(item) {
+    const placed=revised.objects.find(object=>object.key===item.key&&!pins.some(pin=>equal(pin,object)))
+    if(!placed) return {error:'Для выбранного предмета мало места в комнате.'}
+    if(action==='move'&&equal(target,placed)) return {error:'Это ближайшее доступное место. Попробуйте другое направление.'}
+  }
+  if(options.partLimit&&next.parts.length>options.partLimit) return {error:'Правка превышает лимит деталей.'}
+  return {model:next,changes:[{region:'interior',houseId,floor,title:description}]}
+}
+
+function legacyFixture(key,name) {
+  const aliases={dining:tablePattern,books:/книжн.*(?:стеллаж|полк)/i,checkout:/касс|прилав/i,bed:/кроват/i}
+  return Boolean(aliases[key]?.test(name))
+}
+
+function windowCount(model,house,floor,face) {
+  return model.openings?.filter(o=>o.building===house.id&&o.floor===floor&&o.face===face).length??0
+}
+
 export function editVariant(options,original,region,message,scope) {
   if(original.stockOnly) return {error:'Подберите новый вариант из коллекции, чтобы сохранить комплектность деталей.'}
   if(original.version===2) return modularEdit(options,original,region,message)
-  if([5,6,7,8,9].includes(original.version)) return editSceneVariant(options,original,region,message.toLowerCase(),scope)
+  if([5,6,7,8,9].includes(original.version)) {
+    return scope?.workshop||original.design.composedInterior
+      ? editWorkshop(options,original,region,message,scope)
+      : editSceneVariant(options,original,region,message.toLowerCase(),scope)
+  }
   if(![3,4].includes(original.version)) {
     const result=legacyEdit(options,original,region,message)
     return result.model?{model:build(options,result.model.variant)}:result

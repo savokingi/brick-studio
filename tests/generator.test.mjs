@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import {build,editVariant,newVariant,newSceneVariant,newArchitecturalModel,normalize,parameters,types,styles,inventory} from '../src/generator.js'
+import {build,editInteriorLayout,editVariant,newVariant,newSceneVariant,newArchitecturalModel,normalize,parameters,types,styles,inventory} from '../src/generator.js'
+import {buildDistrict} from '../src/district.js'
 import {generationRequest,resolveGenerationOptions} from '../src/generator.js'
 import {modelSnapshot,readProject} from '../src/projects.js'
 import {catalog,inventoryColor} from '../src/catalog.js'
@@ -115,6 +116,81 @@ test('shop emblems sit above the entrance on plates anchored inside the facade',
       p.x<=emblem.x&&p.x+p.w>=emblem.x+emblem.w&&p.y+p.h<=emblem.y))
     checkStructure(model)
   }
+})
+
+test('workshop routes compound commands and applies fixture counts to the requested floor',()=>{
+  const settings={width:36,depth:32,mode:'solo',type:'bakery',floors:2}
+  const before=newArchitecturalModel(settings,[],{nextSeed:()=>42})
+  const command='Покрась крышу в синий и добавь две книжные полки на 2-м этаже'
+  const first=editVariant(settings,before.variant,'facade',command)
+  assert.ok(first.model,first.error)
+  assert.deepEqual(first.changes.map(({region,floor})=>[region,floor]),[['roof',0],['interior',1]])
+  const plans=model=>model.interiors.filter(plan=>plan.building==='house-1'&&plan.section==='main')
+  const ground=plans(first.model).find(plan=>plan.floor===0)
+  const upper=plans(first.model).find(plan=>plan.floor===1)
+  assert.deepEqual(ground.objects,plans(before).find(plan=>plan.floor===0).objects)
+  assert.equal(upper.objects.filter(object=>object.key==='books').length,2)
+  assert.ok(first.model.parts.some(p=>p.role==='roof'&&p.color==='blue'))
+  assert.ok(editVariant(settings,before.variant,'facade',command,{isLocked:(_,region)=>region==='interior'}).error)
+  const removed=editVariant(settings,first.model.variant,'roof','Убери две полки на втором этаже')
+  assert.ok(removed.model,removed.error)
+  assert.equal(plans(removed.model).find(plan=>plan.floor===1).objects.filter(object=>object.key==='books').length,0)
+  checkStructure(removed.model)
+})
+
+test('individual furniture and room edits preserve neighbouring items and room locks',()=>{
+  const options={width:36,depth:34,type:'cafe',floors:2,mode:'solo'}
+  const model=newArchitecturalModel(options,[],{nextSeed:()=>42})
+  const floor=model.interiors[0]
+  const scope={houseId:'house-1',floor:0,section:'main'}
+  const objects=result=>result.model.interiors[0].objects
+  const tables=floor.objects.filter(item=>item.key==='dining')
+  assert.equal(tables.length,2)
+  const selected=tables[0]
+  const moved=editVariant(options,model.variant,'interior','Пододвинь к окну.',{...scope,selected})
+  assert.ok(moved.model,moved.error)
+  assert.ok(objects(moved).some(item=>item.key==='dining'&&item.x===tables[1].x&&item.z===tables[1].z))
+  assert.ok(!objects(moved).some(item=>item.key==='dining'&&item.x===selected.x&&item.z===selected.z))
+  const partition=editInteriorLayout(options,model.variant,scope,{action:'partition',ratio:0.5,door:true})
+  assert.ok(partition.model,partition.error)
+  assert.ok(partition.model.interiors[0].partition)
+  const lock=editInteriorLayout(options,model.variant,{...scope,roomId:floor.zones[1].id},{action:'lock'})
+  assert.ok(lock.model,lock.error)
+  const reading=editInteriorLayout(options,lock.model.variant,{...scope,roomId:floor.zones[0].id},
+    {action:'room',preset:'reading',variant:0})
+  assert.ok(reading.model,reading.error)
+  assert.equal(reading.model.interiors[0].zones[0].label,'Читальный зал')
+  const coordinates=object=>[object.key,object.x,object.z,object.w,object.d]
+  assert.deepEqual(objects(reading).filter(item=>item.roomId===floor.zones[1].id).map(coordinates),
+    floor.objects.filter(item=>item.roomId===floor.zones[1].id).map(coordinates))
+  assert.ok(editInteriorLayout(options,reading.model.variant,{...scope,roomId:floor.zones[1].id},
+    {action:'room',preset:'cafe',variant:1}).error)
+  assert.deepEqual(build(options,JSON.parse(JSON.stringify(reading.model.variant))).parts,reading.model.parts)
+  checkStructure(partition.model)
+})
+
+test('district street binds saved projects and an open park with plates across the seams',()=>{
+  const model=newArchitecturalModel({width:24,depth:24,type:'book',floors:2},[],{nextSeed:()=>42})
+  const street=buildDistrict([{name:'Книжный',model},{kind:'park'},{kind:'passage'},{name:'Дом',model}])
+  assert.equal(street.options.width,68)
+  for(const seam of street.plots.slice(1).map(plot=>plot.start)) {
+    assert.ok(street.parts.some(p=>p.y===0&&p.x<seam&&p.x+p.w>seam))
+  }
+  assert.ok(street.parts.some(p=>p.role==='landscape'))
+  checkStructure(street)
+})
+
+test('large bakery has one pastry display and separate production and customer areas',()=>{
+  const options={width:42,depth:38,mode:'solo',type:'bakery',floors:2}
+  const model=newArchitecturalModel(options,[],{nextSeed:()=>42})
+  const interior=model.interiors.find(plan=>plan.floor===0&&plan.section==='main')
+  assert.equal(interior.objects.filter(object=>object.key==='pastry').length,1)
+  assert.ok(interior.objects.some(object=>object.key==='hotKitchen'||object.key==='prepIsland'))
+  assert.ok(new Set(interior.objects.map(object=>object.key)).size>=7)
+  assert.ok(new Set(model.parts.filter(part=>part.y===2&&part.building==='house-1'&&part.kind==='tile').map(part=>part.color)).size>=2)
+  assert.deepEqual(model.lift.blocked,[])
+  assert.equal(model.lift.removal.length,model.modules.length-1)
+  checkStructure(model)
 })
 
 test('modular facades, dormers and figures survive rebuilding and LDraw export',()=>{

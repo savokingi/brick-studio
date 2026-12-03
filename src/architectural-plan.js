@@ -1,4 +1,5 @@
 import {buildingType} from './building-types.js'
+import {interiorProgram} from './interior-program.js'
 
 const rect=(x0,z0,w,d)=>({x0,z0,x1:x0+w,z1:z0+d})
 const width=b=>b.x1-b.x0
@@ -28,13 +29,6 @@ function outlineFor({width:w,depth:d},volumes){
   return [rows.join(''),rows.map(row=>[...row].reverse().join('')).join('')].sort()[0]
 }
 
-const domestic={
-  home:[['sofa','dining'],['kitchenette','bed','bath'],['bed','wardrobe','desk','bath']],
-  bakery:[['checkout','produce'],['hotKitchen','pantry','wash'],['bed','kitchenette','wardrobe']],
-  cafe:[['checkout','dining'],['service','wash','pantry'],['dining','service','equipment']],
-  flowers:[['planter','checkout'],['cultivation','wash','stock'],['planter','desk','stock']],
-  book:[['checkout','books'],['reading','archive'],['books','reading','desk']]
-}
 const needs={
   sofa:['Гостиная','window'],dining:['Столовая','wide'],checkout:['Приём посетителей','wide'],
   planter:['Зимний сад','light'],books:['Читальный зал','window'],bed:['Спальня','private'],
@@ -56,14 +50,15 @@ const landmarks=[
 ]
 
 function program(type){
-  const authored=domestic[type]
-  if(authored) return authored
   const {ground,upper,annex}=buildingType(type)
   const split=Math.ceil(ground.length/2)
   return [ground.slice(0,split),ground.slice(split),upper,annex]
 }
 
 function roomsFor(box,type,layout,floors,service,accent){
+  const authored=interiorProgram(type,layout,accent,0,width(box),depth(box),service)
+  if(authored) return Array.from({length:floors},(_,floor)=>floor===0?authored:
+    interiorProgram(type,layout,accent,floor,width(box),depth(box),service))
   const [front,back,upper,annex]=program(type)
   const living=['home','apartment','hotel'].includes(type)
   const first=layout==='garden'||layout==='gallery'?[back,front]:[front,back]
@@ -112,7 +107,8 @@ function house(box,options,kind,phase,settings={}){
     service||kind==='pavilion'&&(floors===1||options.style==='modern')||Math.min(w,d)<8?'shed':kind==='corner'||kind==='court'?'hip':
     kind==='bridge'?'terrace':kind==='garden'&&daylight?'monitor':enclosed&&w>d*1.55?'split':
     d>w*1.35?'gable':daylight?'monitor':w>d?'hip':'gable'
-  const facade=['fireStation','garage'].includes(type)&&w>=10?'service':front.light==='wide'?'shop':
+  const facade=['fireStation','garage'].includes(type)&&w>=10?'service':
+    type==='home'?(kind==='loft'?'timber':kind==='court'?'arches':'bays'):front.light==='wide'?'shop':
     daylight&&['greenhouse','office','workshop'].includes(type)?'glass':kind==='court'?'arches':
     kind==='loft'?'timber':kind==='corner'?'bays':'plain'
   const entry=kind==='gallery'||kind==='corner'?0.23:kind==='garden'||kind==='porch'?0.76:0.5
@@ -147,7 +143,8 @@ function single(options,layout,band,phase){
       const annexDepth=clamp(Math.round(d*(0.38+bias)),7,d-z0-1)
       const setback=layout==='corner'?Math.min(4,Math.floor(d/8)):0
       const face=z0+setback
-      const mainDepth=d-face-1
+      const deliveryYard=options.type==='bakery'&&layout==='corner'&&d-face>=19?5:1
+      const mainDepth=d-face-deliveryYard
       const mainWidth=usable-annexWidth-(layout==='court'?11:0)
       if(mainWidth<8) return
       const onLeft=layout==='porch'
@@ -179,9 +176,15 @@ function single(options,layout,band,phase){
     }
   }
   if(options.architecture==='wing'&&!wing) return
-  const core=house(bounds,options,layout,phase,{setback:layout==='terrace'?3+band:0})
+  const modernStep=options.style==='modern'&&width(bounds)>=14&&depth(bounds)>=16&&['corner','loft'].includes(layout)&&phase===1
+  const core=house(bounds,options,layout,phase,{setback:layout==='terrace'||modernStep?3+band:0})
   if(wing) Object.assign(core,{wing,wingSide:wing.x0<bounds.x0?'left':'right',wingRows:7,
     wingRoof:layout==='court'?'lantern':'shed',wingLevels:roomsFor(wing,options.type,layout,1,true,phase)})
+  if(wing&&options.type==='bakery'&&width(wing)>=7&&depth(wing)>=9) {
+    const workroom=core.levels[0].rooms[1]
+    if(workroom) Object.assign(workroom,{label:'Подготовка и выдача заказов',fixtures:['prepIsland','stock','workbench']})
+    core.wingLevels[0].rooms[0].fixtures=['hotKitchen','pantry','wash']
+  }
   const volumes=[core]
   if(companion) volumes.push(house(companion,options,layout==='bridge'?'terrace':'pavilion',phase,
     {type:options.type==='home'?'workshop':options.type==='school'?'library':'cafe',floors:layout==='bridge'?2:1}))

@@ -2,7 +2,7 @@ import { schemes, streetPlans, schemeForReference, streetChoices } from './scene
 import { references as referenceCatalog, profiles, referenceByNumber } from './architecture.js'
 import { compositionNames, facadeNames, referenceRecipe, roofNames } from './reference-architecture.js'
 import { referenceLayout } from './reference-layouts.js'
-import { build, colors, editVariant, generationRequest, inventory, newArchitecturalModel, newOwnedModel, normalize,
+import { build, colors, editInteriorLayout, editVariant, generationRequest, inventory, newArchitecturalModel, newOwnedModel, normalize,
   resolveGenerationOptions, styles, types } from './generator.js'
 import {buildingTypes} from './building-types.js'
 import { createViewer } from './viewer.js'
@@ -10,17 +10,26 @@ import { catalog, inventoryColor } from './catalog.js'
 import availability from './availability.json' with {type:'json'}
 import './style.css'
 import './studio-layout.css'
+import './design-system.css'
+import { mountStudioBrand } from './studio-brand.js'
 import {download,exportLDraw,exportInventory} from './export.js'
 import {compareStock,lookupSet,ownedStock,parseOwnedInventory,parseSetLink,tuneToStock} from './collection.js'
 import {modelSnapshot,readProject,splitInstructions,statusNames} from './projects.js'
 import {openSiteEditor} from './site-editor.js'
 import {validateSitePlan} from './site-plan.js'
 import {analyzePhoto} from './photo.js'
-import {fitsRoomPlan} from './interiors.js'
 import {buildingForm,buildingForms,facadeStyle,facadeStyles} from './architecture-options.js'
 import {architectureDirection,architectureDirections} from './architecture-directions.js'
+import {roomAt,roomPresets} from './room-layout.js'
+import {selectedFixtureCommand} from './workshop.js'
+import {buildDistrict,districtLimit,districtSlots} from './district.js'
 
 const paths = {
+  brick: '<path d="m3 9 9-4 9 4v9l-9 4-9-4V9Zm0 0 9 4 9-4m-9 4v9M7 7V4l3-1 3 1v3m1 1V5l3-1 3 1v3M7 4l3 1 3-1m4 0v3M10 5v3"/>',
+  save: '<path d="M5 3h12l4 4v14H3V3h2Zm2 0v6h10V3M7 21v-8h10v8M14 5v2"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4.2 1.8c-1.2.7-1.7 1.2-1.7 2.7M12 17h.01"/>',
+  plus: '<path d="M5 12h14M12 5v14"/>',
+  minus: '<path d="M5 12h14"/>',
   cube: '<path d="m12 3 9 5v8l-9 5-9-5V8l9-5Zm0 9 9-4m-9 4L3 8m9 4v9"/>',
   grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
   image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/>',
@@ -59,21 +68,24 @@ const initial = { width: 24, depth: 24, floors: 2, type: 'bakery', style: 'old',
 document.querySelector('#app').innerHTML = `
 <header class="site-header">
   <div class="header-inner">
-    <button class="brand" data-page="studio" aria-label="Кирпичик — студия"><span class="brand-icon">${icon('cube',22)}</span><span>кирпичик<span class="brand-dot">.</span></span></button>
-    <nav aria-label="Разделы">
-      <button data-page="studio" aria-current="page">${icon('grid',16)} Студия</button>
-      <button data-page="references">${icon('image',16)} Референсы</button>
-      <button data-page="library">${icon('library',16)} Библиотека</button>
-    </nav>
-    <span class="header-note"><a href="./ldraw/LICENSE.txt" target="_blank" rel="noopener">Геометрия LDraw</a></span>
+    <button class="brand" data-page="studio" aria-label="Кирпичик — студия"><span class="brand-icon"><img src="${import.meta.env.BASE_URL}brand/kirpichik-app-icon.svg" alt="" width="36" height="36"></span><span>кирпичик</span></button>
+    <div class="header-project"><div class="project-breadcrumb"><span id="header-location">Студия</span><span aria-hidden="true">/</span><span>Текущая постройка</span></div><h1 id="model-title"></h1></div>
+    <div class="header-actions"><button id="save-project" class="subtle" aria-label="Сохранить проект">${icon('save',16)} <span>Сохранить</span></button><button id="download-model" class="subtle" aria-label="Экспортировать модель LDraw" title="Скачать LDraw-модель для Studio или LeoCAD">${icon('layers',16)} <span>Экспорт .ldr</span></button></div>
   </div>
 </header>
+<aside class="app-rail" aria-label="Навигация приложения">
+  <nav aria-label="Разделы">
+    <button data-page="studio" aria-current="page">${icon('cube',21)}<span>Студия</span></button>
+    <button data-page="references">${icon('image',21)}<span>Референсы</span></button>
+    <button data-page="library">${icon('library',21)}<span>Библиотека</span></button>
+  </nav>
+  <div class="rail-bottom"><button id="studio-help" type="button">${icon('help',20)}<span>Помощь</span></button><a href="./ldraw/LICENSE.txt" target="_blank" rel="noopener">LDraw</a></div>
+</aside>
 <main>
 <section id="studio">
   <header class="studio-bar">
-    <h1>Студия</h1>
     <div class="studio-tools" aria-label="Панели студии">
-      <button id="show-settings" class="subtle" type="button" aria-controls="settings" aria-expanded="false">${icon('sliders',16)} Настройки</button>
+      <button id="show-settings" class="subtle" type="button" aria-controls="settings" aria-expanded="false">${icon('sliders',16)} Параметры</button>
       <button id="show-workshop" class="subtle" type="button" aria-controls="workshop" aria-expanded="false">${icon('chat',16)} Мастерская</button>
     </div>
     <div class="studio-actions">
@@ -86,15 +98,16 @@ document.querySelector('#app').innerHTML = `
           <button type="button" id="different-architecture">Другая архитектура</button>
           <button type="button" id="open-lot">Редактор участка</button>
           <button type="button" id="open-photo">По фото</button>
+          <button type="button" id="studio-help-menu">Работа в студии</button>
         </div>
       </details>
-      <button class="primary" id="generate-model" type="submit" form="generate-form">${icon('sparkle',17)} Сгенерировать</button>
+      <button class="primary" id="generate-model" type="submit" form="generate-form">${icon('plus',17)} <span class="generate-label-full">Создать вариант</span><span class="generate-label-short">Создать</span></button>
     </div>
   </header>
   <div class="workspace" id="workspace">
     <div class="inspector card" id="inspector">
     <aside class="settings" id="settings" aria-label="Настройки генерации" hidden>
-      <div class="panel-heading"><h2>Настройки</h2><button class="bare" type="button" data-close-panel aria-label="Закрыть настройки">${icon('close',17)}</button></div>
+      <div class="panel-heading"><h2>Параметры постройки</h2><button class="bare" type="button" data-close-panel aria-label="Закрыть настройки">${icon('close',17)}</button></div>
       <div class="settings-tabs" role="tablist" aria-label="Категории настроек">
         <button id="settings-build-tab" type="button" role="tab" data-settings-tab="build" aria-controls="settings-build" aria-selected="true">Постройка</button>
         <button id="settings-style-tab" type="button" role="tab" data-settings-tab="style" aria-controls="settings-style" aria-selected="false" tabindex="-1">Стиль</button>
@@ -104,7 +117,7 @@ document.querySelector('#app').innerHTML = `
         <div class="settings-fields" id="settings-build" role="tabpanel" aria-labelledby="settings-build-tab">
         <label class="field">Пресет<select id="project-preset"><option value="">Свои настройки</option><option value="auto">Автоматически</option><option value="quick">Быстрая сборка</option><option value="detail">Детальный дом</option><option value="street">Улица</option></select></label>
         <fieldset class="mode-group"><legend>Режим</legend><div class="segments">
-          <label><input type="radio" name="mode" value="auto">${icon('sparkle',16)} Автоматически</label>
+          <label><input type="radio" name="mode" value="auto">${icon('sliders',16)} Автоматически</label>
           <label><input type="radio" name="mode" value="city" checked>${icon('building',16)} Участок</label>
           <label><input type="radio" name="mode" value="solo">${icon('cube',16)} Дом</label>
           <label><input type="radio" name="mode" value="street">${icon('grid',16)} Улица</label>
@@ -135,6 +148,7 @@ document.querySelector('#app').innerHTML = `
         </div>
       </form>
       <div class="settings-status">
+        <p id="model-techniques" hidden></p>
         <p class="hint" id="design-extras" hidden></p>
         <button class="subtle" type="button" id="clear-reference" hidden>Сбросить референс</button>
         <p class="hint" id="history-info"></p>
@@ -144,7 +158,7 @@ document.querySelector('#app').innerHTML = `
       <div class="panel-heading"><h2>Мастерская</h2><button class="bare" type="button" data-close-panel aria-label="Закрыть мастерскую">${icon('close',17)}</button></div>
       <div class="workshop-options">
       <label class="field" id="edit-house-field" hidden>Дом для правки<select id="edit-house"></select></label>
-      <label class="field">Часть постройки<select id="region"><option value="facade">Фасад</option><option value="interior">Интерьер</option><option value="roof">Крыша</option></select></label>
+      <label class="field">Часть постройки<select id="region"><option value="facade">Фасад</option><option value="interior">Интерьер</option><option value="roof">Крыша</option><option value="site">Участок</option></select></label>
       <label class="field" id="edit-floor-field" hidden>Этаж для правки<select id="edit-floor"></select></label>
       </div>
       <details class="workshop-locks" id="lock-actions">
@@ -158,10 +172,30 @@ document.querySelector('#app').innerHTML = `
       </details>
       <p id="lock-summary" class="muted" hidden></p>
       <div id="messages" class="messages" aria-live="polite"></div>
-      <div id="edit-preview" class="edit-preview" hidden><p id="edit-delta"></p><div class="feature-actions"><button id="apply-edit" class="primary">Применить</button><button id="discard-edit" class="subtle">Отмена</button></div></div>
+      <div id="room-editor" class="room-editor" hidden>
+        <select id="room-section" aria-label="Корпус на плане" hidden></select>
+        <div id="room-zones" class="feature-actions" role="group" aria-label="Комнаты этажа"></div>
+        <div id="room-plan" class="room-plan" role="group" aria-label="Мебель на плане"></div>
+        <p id="room-selection" aria-live="polite"></p>
+        <div class="feature-actions" id="object-actions" hidden>
+          <button type="button" class="subtle" id="object-window">К окну</button>
+          <button type="button" class="subtle" id="object-free">Снять выделение</button>
+        </div>
+        <div id="room-actions" hidden>
+          <label class="field">Назначение комнаты<select id="room-preset"></select></label>
+          <div class="feature-actions" aria-label="Варианты обстановки" id="room-variants"></div>
+          <button type="button" class="subtle" id="room-lock"></button>
+        </div>
+        <div class="room-divider" id="room-divider" hidden>
+          <label class="field">Граница комнат<input id="room-divider-position" type="range" min="32" max="68"></label>
+          <label><input id="room-divider-door" type="checkbox"> Перегородка с дверью</label>
+          <button type="button" class="subtle" id="room-divider-preview">Проверить планировку</button>
+        </div>
+      </div>
+      <div id="edit-preview" class="edit-preview" hidden><p id="edit-delta"></p><div id="edit-targets" class="feature-actions"></div><div class="feature-actions"><button id="apply-edit" class="primary">Применить</button><button id="discard-edit" class="subtle">Отмена</button></div></div>
       <div class="chat-tools">
         <button type="button" id="undo" class="subtle" hidden>${icon('rotate',14)} Отменить</button>
-        <button type="button" id="suggestion" class="suggestion"></button>
+        <div id="workshop-examples" class="feature-actions" aria-label="Примеры команд"></div>
       </div>
       <form id="chat-form">
         <label class="sr" for="message">Что изменить</label><input id="message" maxlength="180" placeholder="Что изменить?" required>
@@ -183,21 +217,24 @@ document.querySelector('#app').innerHTML = `
     </aside>
     </div>
     <article class="preview card" aria-label="Просмотр постройки">
-      <header class="preview-title">
-        <div class="model-heading"><h2 id="model-title"></h2><p id="model-meta"></p><p id="model-techniques" hidden></p><a id="model-reference" target="_blank" rel="noopener" hidden></a></div>
-        <span class="pill" id="model-parts"></span>
-      </header>
       <div class="viewer-tools">
         <div class="view-controls" aria-label="Вид модели">
           <button type="button" data-view="all" aria-pressed="true">3D</button>
           <button type="button" data-view="plan" aria-pressed="false">План</button>
           <button type="button" data-view="ground" aria-pressed="false">1-й этаж</button>
           <button type="button" data-view="upper" aria-pressed="false">Этажи</button>
-          <button type="button" data-view="exploded" aria-pressed="false">По модулям</button>
+          <button type="button" data-view="exploded" aria-pressed="false">Модули</button>
         </div>
-        <button type="button" id="reset-camera" class="reset" aria-label="Сбросить камеру" title="Сбросить камеру">${icon('rotate',18)}</button>
+        <span class="viewport-label">Просмотр модели</span>
       </div>
       <div id="viewer">
+        <div class="canvas-caption"><p id="model-meta"></p><a id="model-reference" target="_blank" rel="noopener" hidden></a></div>
+        <div class="canvas-toolbar" aria-label="Инструменты камеры">
+          <button type="button" id="zoom-in" aria-label="Приблизить" title="Приблизить">${icon('plus',17)}</button>
+          <button type="button" id="zoom-out" aria-label="Отдалить" title="Отдалить">${icon('minus',17)}</button>
+          <button type="button" id="reset-camera" aria-label="Сбросить камеру" title="Вписать модель в экран">${icon('rotate',17)}</button>
+          <button type="button" id="toggle-grid" aria-pressed="true" aria-label="Сетка рабочей плоскости" title="Сетка рабочей плоскости">${icon('grid',17)}</button>
+        </div>
         <p id="viewer-error" hidden></p>
         <div id="loading" class="viewer-loading">Загружаем геометрию деталей…</div>
         <div class="viewport-controls">
@@ -207,11 +244,9 @@ document.querySelector('#app').innerHTML = `
         <p class="generation-notice" id="generation-feedback" role="status" hidden></p>
       </div>
       <footer class="preview-footer">
-        <p id="model-work"></p>
+        <div class="model-status"><p id="model-work"></p><span class="camera-hint">Перетащите для вращения · Колесо для масштаба</span></div>
         <div class="model-actions">
-          <button id="save-project" class="subtle">Сохранить</button>
           <button id="open-parts" class="subtle">${icon('layers',16)} Детали</button>
-          <button id="download-model" class="subtle" title="Скачать LDraw-модель для Studio или LeoCAD">.ldr</button>
           <button id="open-instructions" class="dark">${icon('book',16)} Сборка</button>
         </div>
       </footer>
@@ -234,6 +269,7 @@ document.querySelector('#app').innerHTML = `
     <button class="subtle" data-library="projects" aria-pressed="true">Проекты</button>
     <button class="subtle" data-library="sets" aria-pressed="false">Мои наборы</button>
     <button class="subtle" data-library="modules" aria-pressed="false">Модули</button>
+    <button class="subtle" data-library="district" aria-pressed="false">Улица</button>
   </div>
   <div id="library-project-controls" class="feature-actions">
     <button id="import-project" class="subtle">Импорт проекта</button><input type="file" id="project-file" accept=".json,application/json" hidden>
@@ -241,10 +277,25 @@ document.querySelector('#app').innerHTML = `
   <div id="library-set-controls" hidden>
     <div class="feature-actions"><button id="open-owned-set" class="primary">Добавить набор</button><button id="build-from-owned" class="dark">Собрать из коллекции</button><button id="check-owned" class="subtle">Сравнить с проектом</button><button id="add-loose-parts" class="subtle">Детали CSV</button><input id="loose-parts-file" type="file" accept=".csv,text/csv" hidden></div>
   </div>
+  <div id="district-controls" hidden>
+    <div class="feature-actions">
+      <button type="button" id="district-park" class="subtle">Добавить сквер</button>
+      <button type="button" id="district-passage" class="subtle">Добавить переулок</button>
+      <button type="button" id="district-open" class="primary">Посмотреть улицу</button>
+    </div>
+    <p id="district-status" class="muted"></p>
+  </div>
   <div id="library-list" class="gallery"></div>
   <div id="library-pager" class="pager" hidden></div>
 </section>
 </main>
+<footer class="application-status"><div><span id="model-parts"></span><span class="status-divider"></span><span id="canvas-dimensions"></span><span class="status-divider"></span><span id="workspace-mode">3D-просмотр</span></div><span>Хранение в браузере</span></footer>
+<dialog id="studio-help-dialog" aria-labelledby="studio-help-title"><div class="dialog-title"><h2 id="studio-help-title">Работа в студии</h2><form method="dialog"><button class="bare" aria-label="Закрыть помощь">${icon('close',18)}</button></form></div><div class="help-content"><h3>Осмотр модели</h3><dl><div><dt>Вращение</dt><dd>Перетаскивайте модель левой кнопкой мыши</dd></div><div><dt>Масштаб</dt><dd>Колесо мыши или кнопки + и −</dd></div><div><dt>Перемещение</dt><dd>Перетаскивайте правой кнопкой мыши</dd></div><div><dt>На телефоне</dt><dd>Один палец — вращение, два — масштаб и перемещение</dd></div></dl><h3>Проектирование</h3><p>Задайте параметры и создайте вариант. В мастерской выберите фасад, интерьер, крышу или участок и опишите правку. Примените её после просмотра.</p><h3>Сборка</h3><p>Откройте инструкцию, чтобы собирать модель по шагам. Сохраните проект в библиотеку или экспортируйте его в формате LDraw.</p></div></dialog>
+<dialog id="district-dialog" class="feature-dialog" aria-labelledby="district-title">
+  <div class="dialog-title"><h2 id="district-title">Модульная улица</h2><form method="dialog"><button class="bare" aria-label="Закрыть">${icon('close')}</button></form></div>
+  <div id="district-viewer"></div>
+  <div class="feature-actions"><button type="button" id="district-export" class="subtle">Скачать улицу LDraw</button></div>
+</dialog>
 <dialog id="owned-set-dialog" aria-labelledby="owned-set-heading"><div class="dialog-title"><h2 id="owned-set-heading">Добавить набор</h2><form method="dialog"><button class="bare" aria-label="Закрыть">${icon('close')}</button></form></div>
     <form id="owned-set-form" class="collection-form">
       <label class="field">Ссылка LEGO или номер набора<input name="link" required placeholder="https://www.lego.com/… или 21325"></label>
@@ -259,6 +310,7 @@ document.querySelector('#app').innerHTML = `
 <div id="status" class="toast" role="status" hidden></div>`
 
 const $ = id => document.getElementById(id)
+const studioBrand = mountStudioBrand()
 function read(key, fallback) {
   try { return JSON.parse(localStorage.getItem(key)) ?? fallback }
   catch { return fallback }
@@ -270,6 +322,9 @@ let owned=read('brick-owned-v1',[])
 let savedModules=read('brick-modules-v1',[])
 let model, previous = [], view = 'all', houseView='', floorView=1, cutaway = true, step = null, toastTimer
 let activeProject='',locks={},libraryTab='projects',instructions=[],pending=null,settingsExtras={}
+let furnitureSelection,roomSelection
+let streetSlots=read('brick-district-v1',[])
+let districtViewer,districtModel
 const form = $('generate-form')
 const stockSettings=read('brick-stock-settings-v1',{})
 $('from-stock').value=stockSettings.mode??(stockSettings.enabled===true?'on':'off')
@@ -298,8 +353,13 @@ const viewer = createViewer($('viewer'), message => {
   $('viewer-error').textContent = message
   $('viewer-error').hidden = false
 },pickPart)
-viewer.ready.then(() => { $('loading').hidden=true }).catch(() => { $('loading').hidden=true })
-const suggestions = { facade: 'Перенеси вход', interior: 'Переставь прилавок', roof: 'Смени крышу' }
+viewer.ready.then(() => studioBrand.ready()).catch(() => studioBrand.ready())
+const suggestions={
+  facade:['Перенеси вход вправо','Сделай окна панорамными','Покрась фасад в песочный'],
+  interior:['Переставь мебель','Добавь стеллаж у задней стены','Сделай пол шахматным'],
+  roof:['Смени крышу','Покрась крышу в синий','Сделай мансардную крышу'],
+  site:['Добавь скамейку','Добавь фонарь у входа','Добавь клумбу']
+}
 
 function toast(message) {
   clearTimeout(toastTimer)
@@ -377,6 +437,8 @@ function rememberVariant(key,variant) {
   save('brick-history-v1',histories)
 }
 function showPage(name) {
+  document.querySelector('#app').dataset.page=name
+  $('header-location').textContent={studio:'Студия',references:'Референсы',library:'Библиотека'}[name]
   for (const id of ['studio','references','library']) $(id).hidden = name !== id
   for (const button of document.querySelectorAll('nav [data-page]')) {
     if (button.dataset.page === name) button.setAttribute('aria-current', 'page')
@@ -398,7 +460,7 @@ function showStudioPanel(panel) {
   studioPanel=panel
   $('workspace').dataset.panel=panel
   $('inspector').hidden=!panel
-  document.querySelector('#studio .preview').inert=compactStudio.matches&&Boolean(panel)&&panel!=='instructions'
+  document.querySelector('#studio .preview').inert=false
   for(const [key,id] of Object.entries(studioPanels)) $(id).hidden=key!==panel
   for(const [key,id] of Object.entries(panelTriggers)) $(id).setAttribute('aria-expanded',String(key===panel))
 }
@@ -461,7 +523,9 @@ function pager(id,page,count,change) {
 
 function galleryPage(id,items,render) {
   const reference=id==='reference'
-  const size=innerWidth>=1440?4:innerWidth>=1000?3:innerWidth>=620?2:1
+  const width=$(reference?'references':'library').clientWidth
+  const columns=Math.max(1,Math.min(4,Math.floor((width-48+16)/276)))
+  const size=columns*(innerHeight>=900?2:1)
   const count=Math.ceil(items.length/size)
   const page=Math.max(0,Math.min(reference?referencePage:libraryPage,count-1))
   if(reference) referencePage=page
@@ -488,6 +552,7 @@ function sync() {
   $('model-title').textContent=model.blueprint||model.ownedFootprint||model.form||model.referenceLayout||model.variant.design.massing?model.title:
     street?streetPlans[model.streetPlan]:architecture||types[options.type]
   const dimensions=(model.ownedFootprint??[options.width,options.depth]).join(' × ')+' пинов'
+  $('canvas-dimensions').textContent=dimensions
   const floorCount=model.houses?.[0]?.floors??options.floors??1
   const houseCount=model.houses?.length??1
   const composition=street?houseCount+(houseCount===1?' дом':houseCount<5?' дома':' домов')
@@ -495,7 +560,7 @@ function sync() {
   const attics=model.houses?.filter(house=>house.attic).length??0
   $('model-meta').textContent=[model.ownedFootprint?'Размер модели':street?'Участок улицы':types[options.type],
     model.ownedFootprint?null:model.direction?.label??model.finish?.label??styles[options.style],
-    dimensions,model.stockFamily?null:composition,attics?attics===1?'Чердак':'Чердаки: '+attics:null].filter(Boolean).join(' · ')
+    dimensions,model.stockFamily&&floorCount===1?null:composition,attics?attics===1?'Чердак':'Чердаки: '+attics:null].filter(Boolean).join(' · ')
   const modelReference=$('model-reference')
   modelReference.hidden=!model.reference||Boolean(model.direction&&!options.reference)
   if(model.reference) {
@@ -525,9 +590,11 @@ function sync() {
   const project=library.find(item=>item.id===activeProject)
   $('open-instructions').innerHTML=icon('book',16)+(project?.status==='building'?' Продолжить':' Сборка')
   $('edit-preview').hidden=!pending
-  const housePlans=model.interiors?.filter(plan=>!houseView||!street||plan.building===houseView)??[]
+  const shownModel=pending?.model??model
+  const housePlans=shownModel.interiors?.filter(plan=>!houseView||!street||plan.building===houseView)??[]
   const upperFloors=[...new Set(housePlans.filter(plan=>plan.floor>0).map(plan=>plan.floor))].sort((a,b)=>a-b)
   if(view==='upper'&&!upperFloors.length) view='ground'
+  $('workspace-mode').textContent=step!==null?'Пошаговая сборка':{all:'3D-просмотр',plan:'План этажа',ground:'Первый этаж',upper:'Этажи',exploded:'Модули'}[view]
   const floorChoices=view==='plan'?[0,...upperFloors]:upperFloors
   if(!floorChoices.includes(floorView)) floorView=floorChoices[0]??1
   for (const button of document.querySelectorAll('[data-view]')) {
@@ -561,6 +628,7 @@ function sync() {
   $('floor-view').value=String(floorView)
   viewer.show(pending?.model??(step!==null?{...model,steps:instructions}:model),
     { view, step,cutaway,house:inspecting?houseView:'',floor:floorView })
+  if(!pending&&workspaceSelection(targetScope()).selected) viewer.highlight(furnitureSelection.object)
   const plans=housePlans.filter(p=>p.floor===(view==='ground'?0:floorView))
   const objects=plans.flatMap(plan=>plan.objects)
   const plan=plans.length>0
@@ -570,18 +638,28 @@ function sync() {
   $('cutaway').setAttribute('aria-pressed',String(cutaway))
   if(plan) {
     const level=view==='ground'?0:floorView
-    const stairs=(model.houses??[]).filter(house=>!houseView||house.id===houseView)
+    const stairs=(shownModel.houses??[]).filter(house=>!houseView||house.id===houseView)
       .flatMap(house=>[...(house.stairs??[]),...(house.attic?[house.attic.stair]:[])]
         .filter(stair=>stair.floor===level||stair.floor+1===level))
       .map(stair=>stair.name+' · '+(stair.floor===level?'вверх':'вниз'))
-    const roomNames=[...new Set(plans.flatMap(plan=>plan.rooms??[]))]
-    $('interior-list').replaceChildren(...[...roomNames,...stairs,...objects.map(object=>object.name)].map(name=>{
+    const rooms=new Map()
+    for(const room of plans.flatMap(plan=>plan.rooms??[])) rooms.set(room,[])
+    const other=[]
+    for(const object of objects) (rooms.get(object.room)??other).push(object.name)
+    $('interior-list').replaceChildren(...[...rooms].map(([name,fixtures])=>{
+      const item=document.createElement('li')
+      const heading=document.createElement('strong')
+      heading.textContent=name
+      item.append(heading)
+      if(fixtures.length) item.append(document.createTextNode(' · '+fixtures.join(', ')))
+      return item
+    }),...[...stairs,...other].map(name=>{
       const item=document.createElement('li')
       item.textContent=name
       return item
     }))
   }
-  $('model-parts').textContent = parts.length + ' деталей'
+  $('model-parts').textContent = shownModel.parts.length + ' деталей'
   save('brick-current-v2',{options:model.options,variant:model.variant,activeProject,locks,
     requested:model.variant.request??(model.ownedFootprint?formValues():undefined)})
   syncLocks()
@@ -600,6 +678,8 @@ function renderStepParts(items) {
 
 function openModel(next,project) {
   model = next
+  furnitureSelection=undefined
+  roomSelection=undefined
   activeProject=project?.id??''
   locks={...project?.locks}
   instructions=splitInstructions(model.steps,model.parts.length,16,model.parts)
@@ -656,14 +736,16 @@ function generate(options,intent='generate') {
 let generationQueued=false
 function requestGeneration(options,intent) {
   if(generationQueued) return
-  if(!usesCollection()||$('stock-priority').value==='size') {generate(options,intent);return}
-  const feedback=$('generation-feedback')
-  feedback.textContent='Подбираем форму и цвета по вашей коллекции…'
-  feedback.hidden=false
+  if(usesCollection()&&$('stock-priority').value!=='size') {
+    const feedback=$('generation-feedback')
+    feedback.textContent='Подбираем форму и цвета по вашей коллекции…'
+    feedback.hidden=false
+  }
   generationQueued=true
+  const finish = studioBrand.beginBuild()
   requestAnimationFrame(()=>setTimeout(()=>{
     try { generate(options,intent) }
-    finally { generationQueued=false }
+    finally { finish(()=>{generationQueued=false}) }
   },0))
 }
 
@@ -722,13 +804,20 @@ function updateSuggestion() {
   floorPicker.replaceChildren(...Array.from({length:floorCount},(_,i)=>new Option(floorLabel(housePlans,i),i)))
   floorPicker.value=String(floor)
   $('edit-floor-field').hidden=region!=='interior'||floorCount<=1
-  const canEditStairs=model.version>=7&&Boolean(house?.stairs?.[floor])
   const plan=model.interiors?.find(item=>item.building===house?.id&&item.floor===floor)
-  const interiorPlan=model.variant.design.houseEdits?.[house?.id]?.floors?.[floor]?.interiorPlan??model.variant.design.interiorPlan
-  const canFurnish=region==='interior'&&!model.variant.stockOnly&&interiorPlan!==1&&fitsRoomPlan(plan?.usable,plan?.heightLimit)
-  $('suggestion').textContent = region==='interior'&&plan?.attic?'Переставь мебель':
-    canFurnish?'Обставь этаж':region==='interior'&&canEditStairs?'Смени лестницу':suggestions[region]
+  const examples=region==='interior'&&plan?.attic?['Переставь мебель']:
+    region==='interior'&&['cafe','bakery','restaurant'].includes(house?.type)?
+      ['Добавь столик у окна',...suggestions.interior.slice(0,2)]:suggestions[region]
+  $('workshop-examples').replaceChildren(...examples.map(text=>{
+    const button=document.createElement('button')
+    button.type='button'
+    button.className='suggestion'
+    button.textContent=text
+    button.onclick=()=>sendEdit(text)
+    return button
+  }))
   syncLocks()
+  renderRoomEditor()
 }
 
 function targetScope() {
@@ -737,6 +826,132 @@ function targetScope() {
   const house=houses.length===1?houses[0]:houses.find(item=>item.id===id)
   return {house,houseId:house?.id,region:$('region').value,floor:Number($('edit-floor').value)}
 }
+
+function workspaceSelection(scope) {
+  const matches=value=>value&&value.houseId===scope.houseId&&value.floor===scope.floor
+  const selected=matches(furnitureSelection)?furnitureSelection:undefined
+  const room=matches(roomSelection)?roomSelection:undefined
+  return {...scope,selected:selected?.object,roomId:room?.roomId,section:selected?.section??room?.section??'main',
+    initialModel:model,isLocked:locked,workshop:true}
+}
+
+function renderRoomEditor() {
+  const scope=workspaceSelection(targetScope())
+  const plans=model.interiors?.filter(plan=>plan.building===scope.houseId&&plan.floor===scope.floor&&plan.zones?.length)??[]
+  $('room-editor').hidden=model.variant.stockOnly||scope.region!=='interior'||!plans.length
+  if($('room-editor').hidden) return
+  const plan=plans.find(plan=>plan.section===scope.section)??plans[0]
+  const zone=plan.zones.find(room=>room.id===scope.roomId)
+  const chosen=scope.selected
+  const removeSelection=()=>{
+    furnitureSelection=undefined
+    viewer.highlight(null)
+    renderRoomEditor()
+  }
+  const grid=$('room-plan')
+  grid.style.setProperty('--room-width',plan.usable.w)
+  grid.style.setProperty('--room-depth',plan.usable.d)
+  const selectRoom=room=>{
+    roomSelection={houseId:scope.houseId,floor:scope.floor,section:plan.section,roomId:room.id}
+    removeSelection()
+  }
+  $('room-zones').replaceChildren(...plan.zones.map(room=>{
+    const button=document.createElement('button')
+    button.type='button'
+    button.className='subtle'
+    button.textContent=room.label
+    button.setAttribute('aria-pressed',String(zone?.id===room.id&&!chosen))
+    button.onclick=()=>selectRoom(room)
+    return button
+  }))
+  function position(element,bounds) {
+    element.style.gridArea=[bounds.z-plan.usable.z+1,bounds.x-plan.usable.x+1,'span '+bounds.d,'span '+bounds.w].join(' / ')
+    return element
+  }
+  function fixture(bounds,label,active,select) {
+    const button=document.createElement('button')
+    button.type='button'
+    button.className='room-fixture'
+    button.title=label
+    button.setAttribute('aria-label',label)
+    button.setAttribute('aria-pressed',String(active))
+    button.onclick=select
+    return position(button,bounds)
+  }
+  grid.replaceChildren(...plan.zones.map(room=>{
+    const area=document.createElement('div')
+    area.className='room-zone'
+    area.classList.toggle('selected',zone?.id===room.id)
+    area.setAttribute('aria-hidden','true')
+    area.title=room.label
+    area.onclick=()=>selectRoom(room)
+    return position(area,room.bounds)
+  }),...plan.objects.filter(object=>object.key).map(object=>fixture(object,object.name,
+    chosen?.key===object.key&&chosen.x===object.x&&chosen.z===object.z,()=>{
+      chooseFurniture(plan,object)
+    })))
+  const section=$('room-section')
+  section.hidden=plans.length<2
+  if(plans.length>1) {
+    section.replaceChildren(...plans.map(p=>new Option(p.section==='wing'?'Крыло':'Основной корпус',p.section)))
+    section.value=plan.section
+    section.onchange=()=>{
+      roomSelection={houseId:scope.houseId,floor:scope.floor,section:section.value}
+      removeSelection()
+    }
+  }
+  $('room-selection').textContent=chosen?chosen.name:zone?zone.label+(zone.locked?' · закреплена':''):'Выберите комнату или предмет'
+  $('message').placeholder=chosen?'Например, «перенеси к окну»':'Что изменить?'
+  $('object-actions').hidden=!chosen
+  $('object-window').onclick=()=>previewFurniture('Перенеси к окну')
+  $('object-free').onclick=removeSelection
+  $('room-actions').hidden=!zone||Boolean(chosen)
+  const settings=model.variant.design.houseEdits?.[scope.houseId]?.floors?.[scope.floor]?.layouts?.[plan.section]
+  if(zone) {
+    const picker=$('room-preset')
+    picker.replaceChildren(new Option('Текущее назначение',''),
+      ...Object.entries(roomPresets).map(([key,[name]])=>new Option(name,key)))
+    picker.value=settings?.rooms?.[zone.id]?.preset??''
+    picker.disabled=zone.locked
+    $('room-variants').replaceChildren(...[0,1,2].map(index=>{
+      const button=document.createElement('button')
+      button.type='button'
+      button.className='subtle'
+      button.textContent='Обстановка '+(index+1)
+      button.disabled=zone.locked
+      button.onclick=()=>previewRoom({...scope,section:plan.section},{action:'room',preset:picker.value||undefined,variant:index})
+      return button
+    }))
+    $('room-lock').textContent=zone.locked?'Открепить комнату':'Закрепить комнату'
+    $('room-lock').onclick=()=>previewRoom({...scope,section:plan.section},{action:'lock'})
+  }
+  $('room-divider').hidden=plan.zones.length!==2||Boolean(chosen)
+  if(plan.zones.length===2) {
+    const first=plan.zones[0].bounds
+    $('room-divider-position').value=String(Math.round((settings?.divider??
+      (first.w<plan.usable.w?first.w/plan.usable.w:first.d/plan.usable.d))*100))
+    $('room-divider-door').checked=Boolean(settings?.partition)
+    $('room-divider-preview').onclick=()=>previewRoom({...scope,section:plan.section},{action:'partition',
+      ratio:Number($('room-divider-position').value)/100,door:$('room-divider-door').checked})
+  }
+}
+
+function chooseFurniture(plan,object) {
+  furnitureSelection={houseId:plan.building,floor:plan.floor,section:plan.section,object}
+  roomSelection={houseId:plan.building,floor:plan.floor,section:plan.section,roomId:object.roomId}
+  viewer.highlight(object)
+  renderRoomEditor()
+}
+
+function previewRoom(scope,command) {
+  try {
+    const result=editInteriorLayout(model.options,model.variant,scope,command)
+    if(result.error) {message(result.error);return}
+    stageEdit(result.model,scope,result.changes)
+  } catch(error) {message(error.message)}
+}
+
+function previewFurniture(text) {sendEdit(text)}
 
 function locked(houseId,region) {return locks[houseId+'/all']||locks[houseId+'/'+region]}
 
@@ -751,18 +966,42 @@ function syncLocks() {
   $('lock-summary').textContent='Закреплено: '+count
 }
 
-function pickPart(part) {
+function pickPart(part,index) {
   const house=model?.houses?.find(house=>house.id===part.building)
-  if(!house||pending||!['wall','roof','floor','interior','stair','stairGuard'].includes(part.role)) return
+  if(!house||pending||!['wall','roof','floor','site','interior','stair','stairGuard'].includes(part.role)) return
   $('edit-house').value=house.id
   $('region').value=part.role==='wall'?'facade':part.role==='roof'?'roof':'interior'
   updateSuggestion()
   $('edit-floor').value=String(Math.min(part.floor,house.attic?.floor??house.floors-1))
+  furnitureSelection=undefined
+  roomSelection=undefined
+  if(part.role==='interior'&&!model.variant.stockOnly) {
+    const plan=model.interiors.find(plan=>plan.building===house.id&&plan.floor===part.floor&&
+      plan.objects.some(object=>object.key&&index>=object.start&&index<object.end))
+    const object=plan?.objects.find(object=>object.key&&index>=object.start&&index<object.end)
+    if(object) {
+      showStudioPanel('workshop')
+      chooseFurniture(plan,object)
+      return
+    }
+  }
+  if(['floor','site'].includes(part.role)&&['ground','upper','plan'].includes(view)&&!model.variant.stockOnly) {
+    const midX=part.x+part.w/2,midZ=part.z+part.d/2
+    const x=house.reverse?house.bounds.x0+house.bounds.x1-midX:midX
+    const z=house.reverse?house.bounds.z0+house.bounds.z1-midZ:midZ
+    const plan=model.interiors.find(plan=>plan.building===house.id&&plan.floor===part.floor&&roomAt(plan,x,z))
+    const room=roomAt(plan,x,z)
+    if(room) {
+      roomSelection={houseId:house.id,floor:part.floor,section:plan.section,roomId:room.id}
+      showStudioPanel('workshop')
+    }
+  }
+  viewer.highlight(null)
   updateSuggestion()
   toast(house.label+' · выбрана часть в мастерской')
 }
 
-function stageEdit(next,scope) {
+function stageEdit(next,scope,changes=[],alternatives=[]) {
   if(step!==null) {toast('Закройте инструкцию перед правкой.');return}
   const old=new Map(inventory(model.parts).map(part=>[part.id+'/'+part.color,part.count]))
   let added=0
@@ -773,9 +1012,45 @@ function stageEdit(next,scope) {
   }
   const removed=[...old.values()].reduce((sum,count)=>sum+count,0)
   const project=library.find(item=>item.id===activeProject)
-  pending={model:next,scope,before:{model,view,houseView,floorView,project,editHouse:$('edit-house').value,editFloor:scope.floor}}
+  pending={model:next,scope,before:pending?.before??{model,view,houseView,floorView,project,editHouse:$('edit-house').value,editFloor:scope.floor}}
   $('edit-delta').textContent='Предпросмотр · '+(scope.house?.label??'Постройка')+' · +'+added+' / −'+removed+' деталей'+
-    (added||removed?'':' · изменились позиции')
+    (added||removed?'':' · изменились позиции')+(changes.length===1?' · '+changes[0].title:'')
+  $('edit-targets').replaceChildren(...(changes.length>1?changes.map(change=>{
+    const button=document.createElement('button')
+    button.type='button'
+    button.className='subtle'
+    button.textContent=change.title
+    button.onclick=()=>{
+      $('edit-house').value=change.houseId
+      $('region').value=change.region
+      updateSuggestion()
+      $('edit-floor').value=String(change.floor)
+      updateSuggestion()
+      const target=targetScope()
+      pending.scope=target
+      showEditedArea(target)
+    }
+    return button
+  }):[]))
+  if(alternatives.length) {
+    $('edit-targets').replaceChildren(...[next,...alternatives].map((model,index)=>{
+      const button=document.createElement('button')
+      button.className='subtle'
+      button.type='button'
+      button.textContent='Положение '+(index+1)
+      button.setAttribute('aria-pressed',String(index===0))
+      button.onclick=()=>{
+        pending.model=model
+        for(const sibling of $('edit-targets').children) sibling.setAttribute('aria-pressed',String(sibling===button))
+        showEditedArea(scope)
+      }
+      return button
+    }))
+  }
+  showEditedArea(scope)
+}
+
+function showEditedArea(scope) {
   view=scope.region==='interior'?(scope.floor>0?'upper':'ground'):'all'
   if(scope.region==='interior'&&model.houses) {
     houseView=scope.houseId??''
@@ -803,6 +1078,7 @@ $('apply-edit').onclick=()=>{
   previous.push(before)
   model=pending.model
   pending=null
+  furnitureSelection=undefined
   instructions=splitInstructions(model.steps,model.parts.length,16,model.parts)
   form.elements.flooring.value=model.options.flooring??'auto'
   if(activeProject) storeProject({status:'draft',nextPart:0,thumbnail:undefined})
@@ -816,19 +1092,32 @@ function sendEdit(text) {
   if (!text.trim()) return
   const scope=targetScope()
   const {houseId,region,floor}=scope
-  if(model.houses?.length>1&&!houseId) {
-    message('Выберите дом для правки.')
-    $('edit-house').focus()
-    return
-  }
-  if(locked(houseId,region)) {message('Эта часть закреплена. Снимите закрепление перед правкой.');return}
+  if(model.version<5&&locked(houseId,region)) {message('Эта часть закреплена.');return}
   if(pending) {message('Примените или отмените текущий предпросмотр.');return}
   message(text, true)
   $('message').value = ''
   try {
-    const result = editVariant(model.options, model.variant, region, text,{houseId,floor})
+    const context=workspaceSelection(scope)
+    const command=context.selected&&selectedFixtureCommand(text,context.selected)
+    const result = editVariant(model.options, model.variant, region, text,context)
     if (result.error) { message(result.error); return }
-    stageEdit(result.model,scope)
+    const change=result.changes?.at(-1)
+    if(change) {
+      $('edit-house').value=change.houseId
+      $('region').value=change.region
+      updateSuggestion()
+      $('edit-floor').value=String(change.floor)
+      updateSuggestion()
+    }
+    const alternatives=[]
+    if(command?.action==='move') {
+      const alternative=editInteriorLayout(model.options,model.variant,context,{...command,alternate:1})
+      if(alternative.model&&alternative.model.parts.some((part,i)=>{
+        const first=result.model.parts[i]
+        return !first||part.x!==first.x||part.z!==first.z
+      })) alternatives.push(alternative.model)
+    }
+    stageEdit(result.model,targetScope(),result.changes,alternatives)
   } catch (error) {
     console.error(error)
     message('Эта правка не подошла к конструкции. Попробуйте другой вариант.')
@@ -929,6 +1218,13 @@ for (const button of document.querySelectorAll('[data-view]')) button.onclick = 
   viewer.reset(view)
 }
 $('reset-camera').onclick = () => viewer.reset(step===null?view:'all')
+$('zoom-in').onclick=()=>viewer.zoom(0.8)
+$('zoom-out').onclick=()=>viewer.zoom(1.25)
+$('toggle-grid').onclick=()=>{
+  const visible=$('toggle-grid').getAttribute('aria-pressed')!=='true'
+  $('toggle-grid').setAttribute('aria-pressed',String(visible))
+  viewer.setGrid(visible)
+}
 $('region').onchange = updateSuggestion
 $('edit-house').onchange=()=>{
   $('edit-floor').value='0'
@@ -936,7 +1232,6 @@ $('edit-house').onchange=()=>{
 }
 $('edit-floor').onchange=updateSuggestion
 $('chat-form').onsubmit = event => { event.preventDefault(); sendEdit($('message').value.trim()) }
-$('suggestion').onclick = () => sendEdit($('suggestion').textContent)
 $('undo').onclick = () => {
   if (!previous.length) return
   const restored = previous.pop()
@@ -978,6 +1273,7 @@ $('open-instructions').onclick = () => {
   step=Math.max(0,resume)
   sync()
   viewer.reset('all')
+  $('close-instructions').focus({preventScroll:true})
 }
 $('close-instructions').onclick = () => {
   step=null
@@ -1209,7 +1505,9 @@ function showLibrary() {
   const out=$('library-list')
   $('library-project-controls').hidden=libraryTab!=='projects'
   $('library-set-controls').hidden=libraryTab!=='sets'
+  $('district-controls').hidden=libraryTab!=='district'
   for(const button of document.querySelectorAll('[data-library]')) button.setAttribute('aria-pressed',String(button.dataset.library===libraryTab))
+  if(libraryTab==='district') {showDistrict(out);return}
   if(libraryTab==='sets') {
     galleryPage('library',owned,item=>{
       const loose=item.id.startsWith('csv-')
@@ -1259,6 +1557,7 @@ function showLibrary() {
       })
     ]
     if(project.variant.design.scheme==='street') controls.push(action('Соседний участок',()=>continueDistrict(project)))
+    controls.push(action('Добавить в улицу',()=>addDistrictSlot({project:project.id})))
     const progress=project.status==='building'&&project.partCount?' · '+Math.floor(100*project.nextPart/project.partCount)+'%':''
     const card=libraryCard(project.name,statusNames[project.status]+progress+' · '+project.options.width+' × '+project.options.depth+
       (project.district?' · '+project.district:''),controls)
@@ -1271,6 +1570,65 @@ function showLibrary() {
   })
   if(!library.length) out.append(libraryCard('Ваш первый проект','Сохраните черновик из студии или начните сборку.',[action('Открыть студию',()=>showPage('studio'),'primary')]))
 }
+
+function addDistrictSlot(slot) {
+  if(streetSlots.length>=districtLimit) {toast('На улице доступно до '+districtLimit+' участков.');return}
+  streetSlots=[...streetSlots,slot]
+  save('brick-district-v1',streetSlots)
+  libraryTab='district'
+  showLibrary()
+}
+
+function showDistrict(out) {
+  $('library-pager').hidden=true
+  $('district-status').textContent=streetSlots.length?
+    'Участков '+streetSlots.length+' из '+districtLimit:'Добавьте сохранённый проект из раздела «Проекты».'
+  $('district-open').disabled=!streetSlots.some(slot=>library.some(project=>project.id===slot.project))
+  $('district-park').disabled=$('district-passage').disabled=streetSlots.length>=districtLimit
+  out.replaceChildren(...streetSlots.map((slot,index)=>{
+    const project=library.find(item=>item.id===slot.project)
+    const position=delta=>{
+      const next=index+delta
+      if(next<0||next>=streetSlots.length) return
+      const copy=[...streetSlots]
+      const previous=copy[next]
+      copy[next]=slot
+      copy[index]=previous
+      streetSlots=copy
+      save('brick-district-v1',streetSlots)
+      showLibrary()
+    }
+    const left=action('Левее',()=>position(-1)),right=action('Правее',()=>position(1))
+    left.disabled=index===0
+    right.disabled=index===streetSlots.length-1
+    return libraryCard(project?.name??districtSlots[slot.kind]??'Проект удалён','Участок '+(index+1),[
+      left,right,action('Убрать из улицы',()=>{
+        streetSlots=streetSlots.filter((_,i)=>i!==index)
+        save('brick-district-v1',streetSlots)
+        showLibrary()
+      })
+    ])
+  }))
+}
+
+$('district-park').onclick=()=>addDistrictSlot({kind:'park'})
+$('district-passage').onclick=()=>addDistrictSlot({kind:'passage'})
+$('district-open').onclick=async()=>{
+  try {
+    const slots=streetSlots.flatMap(slot=>{
+      if(Object.hasOwn(districtSlots,slot.kind)) return [slot]
+      const project=library.find(item=>item.id===slot.project)
+      return project?[{name:project.name,model:build(project.options,project.variant)}]:[]
+    })
+    districtModel=buildDistrict(slots)
+    $('district-dialog').showModal()
+    districtViewer??=createViewer($('district-viewer'),toast)
+    districtViewer.show(districtModel)
+    await districtViewer.ready
+    districtViewer.reset()
+  } catch(error) {toast(error.message)}
+}
+$('district-export').onclick=()=>{if(districtModel) download('kirpichik-ulitsa.ldr',exportLDraw(districtModel))}
 
 for(const button of document.querySelectorAll('[data-library]')) button.onclick=()=>{libraryTab=button.dataset.library;libraryPage=0;showLibrary()}
 $('open-owned-set').onclick=()=>$('owned-set-dialog').showModal()
@@ -1508,7 +1866,8 @@ $('save-module').onclick=()=>{
   const {house,region,floor}=targetScope()
   if(!house)return
   const edited=model.variant.design.houseEdits?.[house.id]
-  const kind=region==='roof'?house.roof:region==='facade'?edited?.facade??house.recipe?.facade:house.stairs?.[floor]?.kind
+  const kind=region==='roof'?house.roof:region==='facade'?edited?.facade??house.recipe?.facade:
+    region==='interior'?house.stairs?.[floor]?.kind:undefined
   if(!kind||kind==='aframe'||region==='interior'&&!stairCommands[kind]) {
     toast('Выберите крышу, фасад или этаж с лестницей.');return
   }

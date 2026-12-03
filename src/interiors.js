@@ -10,7 +10,7 @@ export function fitsRoomPlan({w,d}={},height=24) {
 /** Plans minifigure-scale furnishing groups around a continuous circulation aisle. */
 export function furnishInterior(context) {
   const { add:addPart, put:putPart, step, bounds, baseY, floor, options, design, trim, stair, doorX, doorWidth=4, bridgeDoor,
-    sideAccess, section, heightLimit=24, attic=false, obstacles=[], rooms } = context
+    sideAccess, rearAccess, section, heightLimit=24, attic=false, obstacles=[], rooms } = context
   const { x0, x1, z0, z1 } = bounds
   const margin=attic?0:1
   const left=x0+margin, right=x1-margin, front=z0+margin, back=z1-margin
@@ -57,6 +57,7 @@ export function furnishInterior(context) {
     sideRoute(bridgeDoor.side,front+bridgeDoor.offset)
   }
   if((planned||design.interiorPlan)&&sideAccess) sideRoute(sideAccess.side,sideAccess.z)
+  if(rearAccess) doors.push({x:rearAccess.x,z:back-1,w:rearAccess.w,d:1})
   if(Array.isArray(stair)) {
     for(const well of stair.filter(well=>well.floor===floor||well.floor===floor-1)) {
       solid(well)
@@ -87,6 +88,35 @@ export function furnishInterior(context) {
     // The landing stays accessible from the central aisle.
     reserve(aisleX,stair.z-1,right-aisleX,1)
     routes.push({x:aisleX,z:stair.z-1,w:right-aisleX,d:1})
+  }
+
+  let partition
+  if(planned&&design.roomEdit?.partition&&rooms?.length===2&&heightLimit>=18) {
+    const axis=rooms[1].area[0]>0?'x':'z'
+    const seam=axis==='x'?left+Math.floor(width*rooms[1].area[0]):front+Math.floor(depth*rooms[1].area[1])
+    const start=axis==='x'?front:left,end=axis==='x'?back:right
+    const position=(i,across=seam)=>axis==='x'?{x:across,z:i,w:1,d:1}:{x:i,z:across,w:1,d:1}
+    const occupied=({x,z})=>blocked.has(cell(x,z))||doors.some(o=>x>=o.x&&x<o.x+o.w&&z>=o.z&&z<o.z+o.d)
+    const doorIndex=Array.from({length:Math.max(0,end-start-3)},(_,i)=>start+i)
+      .filter(i=>Array.from({length:4},(_,j)=>i+j).every(j=>[-2,-1,0,1,2].every(n=>!occupied(position(j,seam+n)))))
+      .sort((a,b)=>Math.abs(a+2-(start+end)/2)-Math.abs(b+2-(start+end)/2))[0]
+    if(doorIndex!==undefined) {
+      partition={axis,seam,door:doorIndex}
+      step('Соберите перегородку и поставьте межкомнатную дверь')
+      for(let i=start;i<end;i++) {
+        const p=position(i)
+        if(occupied(p)) continue
+        if(i>=doorIndex&&i<doorIndex+4) continue
+        solid(p)
+        for(let h=0;h<18;h+=3) putPart('brick',p.x,baseY+h,p.z,1,1,h===0?'darkTan':trim)
+      }
+      const {x,z}=position(doorIndex)
+      const angle=axis==='x'?90:0
+      const frame=addPart('60596',x,baseY,z,'white',angle)
+      addPart('60623',x,baseY,z,'white',angle,frame)
+      const opening=axis==='x'?{x,z,w:1,d:4}:{x,z,w:4,d:1}
+      doors.push(opening)
+    }
   }
 
   function reached(open,rect) {
@@ -122,36 +152,48 @@ export function furnishInterior(context) {
     access.mark(position,0)
     return false
   }
-  let turned
+  let turned, furnitureColor
   function add(id,x,y,z,color,angle=0,mount=null) {
+    if(furnitureColor&&['brick','plate','chair','masonry','fluted'].includes(catalog[id]?.kind)) color=furnitureColor
     if(!turned) return addPart(id,x,y,z,color,angle,mount)
     const spec=catalog[id], d=angle%180?spec.w:spec.d
     return addPart(id,turned.x+turned.w-(z-turned.z)-d,y,turned.z+x-turned.x,color,(angle+270)%360,mount)
   }
   function put(kind,x,y,z,w,d,color) {
-    if(!turned) return putPart(kind,x,y,z,w,d,color)
+    if(!turned&&!furnitureColor) return putPart(kind,x,y,z,w,d,color)
     return add(sizeId(kind,w,d),x,y,z,color,w<d?90:0)
   }
-  function place(name,w,d,construct,preference='back',zone) {
+  function place(name,w,d,construct,preference='back',zone,fixture) {
     const candidates=[]
     const orientations=planned&&w!==d?[[w,d,false],[d,w,true]]:[[w,d,false]]
+    const pin=zone?.pin
     for(const [w,d,rotated] of orientations) {
-      for(let z=front;z+d<=back;z++) for(let x=left;x+w<=right;x++) {
-        let free=true
-        for(let a=x;a<x+w&&free;a++) for(let b=z;b<z+d;b++) if(blocked.has(cell(a,b))) {free=false;break}
-        if(!free) continue
-        const wallDistance=Math.min(x-left,right-x-w,z-front,back-z-d)
-        const priority=preference==='front'?z-front:preference==='left'?x-left:preference==='right'?right-x-w:back-z-d
-        const side=design.layout===0?x-left:right-x-w
-        const distance=zone?Math.abs(x+(w-1)/2-zone.x)+Math.abs(z+(d-1)/2-zone.z):null
-        const outside=zone?.bounds?Math.max(0,zone.bounds.x0-x,x+w-zone.bounds.x1)+
-          Math.max(0,zone.bounds.z0-z,z+d-zone.bounds.z1):0
-        const score=zone?distance*90+wallDistance*(zone.wall?30:-4)+side+outside*180:
-          priority*100+wallDistance*20+side
-        candidates.push({x,z,w,d,rotated,score:score+((x+z+design.shelves)%3)*0.1+Number(rotated)*12})
+      if(pin&&(pin.w!==w||pin.d!==d||Boolean(pin.rotated)!==rotated)) continue
+      for(let z=pin?.z??front;z+d<=back&&z<=(pin?.z??back);z++) {
+        for(let x=pin?.x??left;x+w<=right&&x<=(pin?.x??right);x++) {
+          if(x<left||z<front) continue
+          let free=true
+          for(let a=x;a<x+w&&free;a++) for(let b=z;b<z+d;b++) if(blocked.has(cell(a,b))) {free=false;break}
+          if(!free) continue
+          const wallDistance=Math.min(x-left,right-x-w,z-front,back-z-d)
+          const priority=preference==='front'?z-front:preference==='left'?x-left:preference==='right'?right-x-w:back-z-d
+          const side=design.layout===0?x-left:right-x-w
+          const distance=zone?Math.abs(x+(w-1)/2-zone.x)+Math.abs(z+(d-1)/2-zone.z):null
+          const outside=zone?.bounds?Math.max(0,zone.bounds.x0-x,x+w-zone.bounds.x1)+
+            Math.max(0,zone.bounds.z0-z,z+d-zone.bounds.z1):0
+          if(zone?.strict&&outside>0.99) continue
+          const score=zone?distance*90+wallDistance*(zone.wall?30:-4)+side+outside*180:
+            priority*100+wallDistance*20+side
+          candidates.push({x,z,w,d,rotated,score:score+((x+z+design.shelves)%3)*0.1+Number(rotated)*12})
+        }
       }
     }
     candidates.sort((a,b)=>a.score-b.score)
+    if(zone?.alternate&&candidates.length) {
+      const first=candidates[0]
+      const alternative=candidates.find(candidate=>Math.abs(candidate.x-first.x)+Math.abs(candidate.z-first.z)>=2)
+      if(alternative) candidates.unshift(candidates.splice(candidates.indexOf(alternative),1)[0])
+    }
     const position=access?candidates.filter(candidate=>access.adjacent(currentReach,candidate)).slice(0,12)
       .find(accessible):candidates[0]
     if(!position) return false
@@ -160,8 +202,10 @@ export function furnishInterior(context) {
     step(name)
     const start=context.partCount()
     turned=position.rotated?position:null
-    try {construct(x,baseY,z,w,d)} finally {turned=null}
-    const object={name,x,z,w:position.w,d:position.d,floor,start,end:context.partCount()}
+    furnitureColor=fixture?.color
+    try {construct(x,baseY,z,w,d)} finally {turned=null;furnitureColor=null}
+    const object={name,x,z,w:position.w,d:position.d,floor,start,end:context.partCount(),...fixture}
+    if(fixture&&position.rotated) object.rotated=true
     objects.push(object)
     return true
   }
@@ -221,6 +265,21 @@ export function furnishInterior(context) {
     }
   }
   function oven(x,y,z) {
+    if(design.composedInterior) {
+      put('plate',x,y,z,4,2,'dark')
+      for(const dy of [1,4]) {
+        put('brick',x,y+dy,z+1,4,1,'darkTan')
+        for(const dx of [0,3]) put('brick',x+dx,y+dy,z,1,1,'brown')
+      }
+      add('54200',x+1,y+1,z,'orange')
+      add('54200',x+2,y+1,z,'darkRed')
+      add('3659',x,y+7,z,'darkTan')
+      put('brick',x,y+7,z+1,4,1,'darkTan')
+      put('plate',x,y+10,z,4,2,'gray')
+      add('2412b',x+1,y+11,z+1,'black')
+      put('tile',x,y+11,z,4,1,'tan')
+      return
+    }
     put('brick',x,y,z,4,2,'dark')
     put('brick',x,y+3,z,4,2,'gray')
     put('plate',x,y+6,z,4,2,'dark')
@@ -651,14 +710,15 @@ export function furnishInterior(context) {
         else place('Тумба для инструментов',4,2,cabinet,'back',zone(1-side,0.68,true))
       }
     }
-  } else if(rooms||program?.ground) {
-    furnishProgram({keys:rooms?rooms.flatMap(room=>room.fixtures):floor>0?program.upper:section==='wing'?program.annex:program.ground,rooms,place,put,add,
-    fixtures:{cabinet,shelf,plant,prepBench,sink,oven,dining,sofa,desk,bed,bathroom,display},
-    room:{left,front,width,depth},design,floor,heightLimit})
-    if(rooms?.length===2&&width>=12&&depth>=12&&objects.length>=4) {
+  } else if(rooms||program?.ground||design.composedInterior) {
+    furnishProgram({keys:rooms?rooms.flatMap(room=>room.fixtures):floor>0?program?.upper??['bed','wardrobe','desk']:
+      section==='wing'?program?.annex??['pantry','wash']:program?.ground??['lounge','kitchenette','plantPot'],rooms,place,put,add,
+    fixtures:{cabinet,shelf,plant,prepBench,sink,oven,dining,sofa,desk,bed,bathroom,display,espresso,cashDesk},
+    room:{left,front,width,depth},design,floor,heightLimit,type:options.type,section})
+    if(rooms?.length===2&&width>=12&&depth>=12&&objects.length>=4&&!design.fixtures?.reset&&!partition) {
       const byDepth=rooms[0].wall==='front'
-      const x=byDepth?left+1:left+Math.floor(width/2)
-      const z=byDepth?front+Math.floor(depth/2):front+1
+      const x=byDepth?left+1:left+Math.floor(width*rooms[0].area[2])
+      const z=byDepth?front+Math.floor(depth*rooms[0].area[3]):front+1
       place('Низкая перегородка между помещениями',byDepth?3:1,byDepth?1:3,(x,y,z,w,d)=>{
         put('brick',x,y,z,w,d,trim)
         put('tile',x,y+3,z,w,d,'brown')
@@ -669,8 +729,14 @@ export function furnishInterior(context) {
   else furnishCompact()
 
   const furnitureArea=objects.reduce((sum,o)=>sum+o.w*o.d,0)
+  const zones=rooms?.filter(room=>room.id).map(({id,label,area:[x,z,w,d],locked})=>{
+    const startX=Math.floor(width*x),startZ=Math.floor(depth*z)
+    return {id,label,locked,bounds:{x:left+startX,z:front+startZ,
+      w:Math.round(width*(x+w))-startX,d:Math.round(depth*(z+d))-startZ}}
+  })
   return {
     floor,objects,routes,usable:{x:left,z:front,w:width,d:depth},heightLimit,
+    ...(zones?.length?{zones,partition}:{}),
     ...(attic?{attic:true,label:'Чердак'}:{}),...(rooms?{rooms:rooms.map(room=>room.label)}:{}),
     furnitureArea,coverage:Math.round(100*furnitureArea/(width*depth)),
     stair,

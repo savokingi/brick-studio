@@ -47,11 +47,11 @@ export function createViewer(element,onError,onPick) {
   try {renderer=new THREE.WebGLRenderer({antialias:true,alpha:true,preserveDrawingBuffer:true})}
   catch {
     onError('Включите аппаратное ускорение браузера для просмотра 3D.')
-    return {show(){},reset(){},capture(){return ''},ready:Promise.resolve()}
+    return {show(){},reset(){},zoom(){},setGrid(){},capture(){return ''},highlight(){},ready:Promise.resolve()}
   }
   renderer.setPixelRatio(Math.min(devicePixelRatio,2))
   renderer.shadowMap.enabled=true
-  renderer.shadowMap.type=THREE.PCFSoftShadowMap
+  renderer.shadowMap.type=THREE.PCFShadowMap
   renderer.toneMapping=THREE.NeutralToneMapping
   renderer.toneMappingExposure=0.88
   renderer.setClearColor(0x000000,0)
@@ -83,7 +83,16 @@ export function createViewer(element,onError,onPick) {
   ground.position.y=-0.02
   ground.receiveShadow=true
   scene.add(ground)
+  const grid=new THREE.GridHelper(180,90,0xc7cbbf,0xd9ddd1)
+  grid.position.y=-0.03
+  grid.material.transparent=true
+  grid.material.opacity=0.55
+  grid.material.depthWrite=false
+  scene.add(grid)
   let group=new THREE.Group(), model, mode='all',step=null,cutaway=false,house='',floorLevel=1,renderFrame=0, ready=false
+  const outline=new THREE.Box3Helper(new THREE.Box3(),0xb5a400)
+  outline.visible=false
+  scene.add(outline)
   scene.add(group)
   function render() {
     if(renderFrame) return
@@ -105,8 +114,8 @@ export function createViewer(element,onError,onPick) {
     ray.setFromCamera(new THREE.Vector2((event.clientX-rect.left)/rect.width*2-1,1-(event.clientY-rect.top)/rect.height*2),camera)
     scene.updateMatrixWorld()
     const [hit]=ray.intersectObjects(group.children,false)
-    const part=hit&&model?.parts[hit.object.userData.parts[hit.instanceId]]
-    if(part) onPick(part)
+    const index=hit?.object.userData.parts[hit.instanceId]
+    if(index!==undefined&&model?.parts[index]) onPick(model.parts[index],index)
   })
   function visible(part,index,end) {
     if(index>=end) return false
@@ -169,13 +178,16 @@ export function createViewer(element,onError,onPick) {
     controls.update()
     render()
   }
+  let measured=false
   const resize=()=>{
     const w=element.clientWidth,h=element.clientHeight
     if(!w||!h) return
     renderer.setSize(w,h,false)
     camera.aspect=w/h
     camera.updateProjectionMatrix()
-    if(model) reset()
+    // Panel changes keep the user's orbit and zoom; only the initial layout fits.
+    if(!measured&&model) reset()
+    measured=true
     render()
   }
   new ResizeObserver(resize).observe(element)
@@ -234,8 +246,26 @@ export function createViewer(element,onError,onPick) {
     cutaway=settings.cutaway??false
     house=settings.house??''
     floorLevel=settings.floor??1
+    controls.maxDistance=Math.max(400,next.options.width*4)
+    outline.visible=false
     if(ready) populate()
     if(first) reset()
+  }
+  function highlight(range) {
+    outline.visible=Boolean(range)&&step===null
+    if(outline.visible) {
+      outline.box.makeEmpty()
+      for(let i=range.start;i<range.end;i++) {
+        const p=model.parts[i]
+        if(!p||!visible(p,i,range.end)) continue
+        const x=p.x-model.options.width/2,z=p.z-model.options.depth/2
+        outline.box.expandByPoint(new THREE.Vector3(x,p.y*0.4,z))
+        outline.box.expandByPoint(new THREE.Vector3(x+p.w,(p.y+p.h)*0.4,z+p.d))
+      }
+      if(outline.box.isEmpty()) outline.visible=false
+      else outline.box.expandByScalar(0.08)
+    }
+    render()
   }
   function capture(width=560,height=440) {
     renderer.render(scene,camera)
@@ -247,5 +277,16 @@ export function createViewer(element,onError,onPick) {
     context.drawImage(source,0,0,source.width,source.height,0,0,width,height)
     return canvas.toDataURL('image/webp',0.82)
   }
-  return {show,reset,capture,ready:readyPromise}
+  function zoom(factor) {
+    const offset=camera.position.clone().sub(controls.target)
+    const distance=THREE.MathUtils.clamp(offset.length()*factor,controls.minDistance,controls.maxDistance)
+    camera.position.copy(controls.target).add(offset.setLength(distance))
+    controls.update()
+    render()
+  }
+  function setGrid(visible) {
+    grid.visible=visible
+    render()
+  }
+  return {show,reset,zoom,setGrid,capture,highlight,ready:readyPromise}
 }
