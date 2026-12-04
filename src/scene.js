@@ -242,7 +242,7 @@ function formVolumes({width,depth,mode},shape,design) {
   return {bounds,wing,wingRows,wingRoof,wingSide:left?'left':'right',extra}
 }
 
-function scenePlan({width,depth,type,floors,mode,style,sitePlan,photoRhythm,buildingForm:requestedForm,
+function scenePlan({width,depth,type,floors,mode,style,sitePlan,photoRhythm,foundation,baseplateCover,buildingForm:requestedForm,
   facadeStyle:requestedFinish},design,reference,detailed,recipe,newStairs) {
   const houses=[], streets=[], approaches=[], gardens=[], lampPosts=[]
   let outsideStair, skybridge
@@ -498,7 +498,8 @@ function scenePlan({width,depth,type,floors,mode,style,sitePlan,photoRhythm,buil
         ![...obstacles,...streets].some(other=>threshold.x0<other.x1&&threshold.x1>other.x0&&
           threshold.z0<other.z1&&threshold.z1>other.z0)) house.serviceDoor={x,z:b.z1,w:4}
     }
-    if(design.composedInterior&&design.blueprint&&house.type==='home'&&!house.reverse&&!house.wing&&!skybridge&&
+    if(!(foundation==='baseplate'&&baseplateCover==='bare')&&
+      design.composedInterior&&design.blueprint&&house.type==='home'&&!house.reverse&&!house.wing&&!skybridge&&
       house.bounds.z0>=3&&house.bounds.x1-house.bounds.x0>=8) {
       const {x,w}=houseOpening(house,design)
       const z=house.bounds.z0

@@ -4,7 +4,8 @@ import {fitsRoomPlan,furnishInterior} from './interiors.js'
 import { referenceByNumber, profiles, selectReference, paletteFromReference, frontExtension, roofLandmark } from './architecture.js'
 import { catalog, colors, legacyColors, sizeId, inventoryColor } from './catalog.js'
 import availability from './availability.json' with {type:'json'}
-import {buildScene,lotSilhouette,massingChoices,schemes,schemeForReference,silhouetteDistance,streetChoices} from './scene.js'
+import {buildScene,createAssembly,lotSilhouette,massingChoices,schemes,schemeForReference,silhouetteDistance,streetChoices} from './scene.js'
+import {baseplateSizes,foundationPreferences,onBaseplate,resolveFoundation} from './foundations.js'
 import {referenceRecipe} from './reference-architecture.js'
 import {referenceLayout} from './reference-layouts.js'
 import {buildingForm,buildingForms,facadeStyle,facadeStyles} from './architecture-options.js'
@@ -49,7 +50,11 @@ export function normalize(options) {
   const preferences={}
   const limit=Math.round(Number(options.partLimit))
   if(limit>=200&&limit<=15000) preferences.partLimit=limit
-  if(street&&Array.isArray(options.sitePlan)&&options.sitePlan.some(zone=>zone?.kind==='house')&&!validateSitePlan(options.sitePlan,width,depth)) {
+  const siteBounds=options.foundation==='baseplate'&&baseplateSizes[options.baseplateSize]||{w:width,d:depth}
+  if(street&&options.foundation==='baseplate'&&Array.isArray(options.sitePlan)&&validateSitePlan(options.sitePlan,siteBounds.w,siteBounds.d)) {
+    throw Error('План участка не помещается на пластине. Измените размер пластины или зоны участка.')
+  }
+  if(street&&Array.isArray(options.sitePlan)&&options.sitePlan.some(zone=>zone?.kind==='house')&&!validateSitePlan(options.sitePlan,siteBounds.w,siteBounds.d)) {
     preferences.sitePlan=options.sitePlan.map(({kind,x,z,w,d})=>({kind,x,z,w,d}))
   }
   if(roofChoices.includes(options.photoRoof)) preferences.photoRoof=options.photoRoof
@@ -64,7 +69,7 @@ export function normalize(options) {
     flooring:['studs','mixed','tiled'].includes(options.flooring)?options.flooring:'auto',
     reference: referenceByNumber.has(options.reference)?options.reference:'',
     streetLayout:preferences.sitePlan?'custom':streetChoices({width,depth}).includes(options.streetLayout)?options.streetLayout:'',
-    ...preferences }
+    ...preferences,...foundationPreferences(options) }
 }
 
 const automaticFields=['width','depth','type','mode','direction','floors']
@@ -84,7 +89,7 @@ export function generationRequest(options) {
   return request
 }
 
-export function resolveGenerationOptions(request,seed,previous,stock) {
+export function resolveGenerationOptions(request,seed,previous,stock,{allowMissingFoundation=false,matchFoundationToStock=true}={}) {
   const proposed={...request}
   const roll=random(seed)
   const pick=values=>values[Math.floor(roll()*values.length)]
@@ -134,7 +139,15 @@ export function resolveGenerationOptions(request,seed,previous,stock) {
     },0):0
     proposed.floors=singleFloor||compact?1:previous?.floors??(stock?.size?Math.min(3,1+Math.floor(stockCount/500)):pick(tall?[2,3,4]:[1,2,3]))
   }
-  return normalize(proposed)
+  const foundationOptions=[normalize(proposed)]
+  if(request.mode==='auto'&&!forcedMode) foundationOptions.push(normalize({...proposed,mode:'solo',architecture:''}))
+  let failure
+  for(const options of foundationOptions) {
+    try {return resolveFoundation(options,matchFoundationToStock?stock:undefined)}
+    catch(error) {failure=error}
+  }
+  if(allowMissingFoundation) return resolveFoundation(foundationOptions[0])
+  throw failure
 }
 
 const referenceForms={
@@ -365,7 +378,7 @@ export function parameters(options,seed) {
 }
 
 export function newArchitecturalModel(rawOptions,history=[],{current,intent='generate',stock,nextSeed=()=>crypto.getRandomValues(new Uint32Array(1))[0]}={}) {
-  const options=normalize(rawOptions)
+  const options=resolveFoundation(normalize(rawOptions),stock)
   if(options.reference||options.buildingForm||options.photoRoof||['cabin','wharf'].includes(options.architecture)) {
     const variant=newSceneVariant(options,history,{current,intent,nextSeed,composedInterior:true})
     const model=build(options,variant)
@@ -377,7 +390,7 @@ export function newArchitecturalModel(rawOptions,history=[],{current,intent='gen
   const plans=architecturalPlans(options)
   if(!plans.length) throw Error('На участке мало места для выбранной компоновки. Увеличьте участок или выберите автоматический план.')
   const key=[options.width,options.depth,options.type,options.floors,options.mode,options.architecture,options.streetLayout,
-    JSON.stringify(options.sitePlan??[])].join('/')
+    JSON.stringify(options.sitePlan??[]),options.foundation,options.baseplateSize,options.baseplateColor,options.baseplateCover].join('/')
   const past=history.filter(variant=>variant.version===9&&variant.design.blueprint?.key===key)
   const used=new Set(past.map(variant=>variant.design.blueprint.fingerprint))
   const silhouettes=new Set(past.map(variant=>variant.silhouette))
@@ -524,7 +537,7 @@ export function stockModelQuality(model,request) {
 
 export function newOwnedModel(rawOptions,stock,history=[],seed=crypto.getRandomValues(new Uint32Array(1))[0],intent='generate') {
   const stockRequest=JSON.stringify(normalize(rawOptions))
-  const options=normalize({...rawOptions,mode:'solo',architecture:'house',buildingForm:'',reference:'',sitePlan:undefined})
+  const options=resolveFoundation(normalize({...rawOptions,mode:'solo',architecture:'house',buildingForm:'',reference:'',sitePlan:undefined}),stock)
   const reference=referenceLayout(rawOptions.reference)
   const direction=architectureDirection(rawOptions.direction)
   const finish=facadeStyle(rawOptions.facadeStyle)??(direction&&!reference?facadeStyle(direction.facades[seed%direction.facades.length]):undefined)
@@ -577,7 +590,7 @@ export function newOwnedModel(rawOptions,stock,history=[],seed=crypto.getRandomV
   function* smallPlans() {
     for(const family of families) yield* planner.plans(family,seed)
     yield* planner.courtyards()
-    yield* ownedPlans(options,stock,seed,layout)
+    if(options.foundation!=='baseplate') yield* ownedPlans(options,stock,seed,layout)
   }
   for(const plan of smallPlans()) if(candidate(plan)&&++checked>=6) break
   if(best) return best
@@ -586,9 +599,9 @@ export function newOwnedModel(rawOptions,stock,history=[],seed=crypto.getRandomV
 
 export function build(rawOptions,variant) {
   if([5,6,7,8,9].includes(variant.version)) {
-    const options=normalize(rawOptions)
+    const options=resolveFoundation(normalize(rawOptions))
     if(variant.version===5) options.floors=Math.min(options.width<16||options.depth<18?1:2,options.floors)
-    const model=variant.design.ownedPlan?buildOwnedScene(options,variant):buildScene(options,variant)
+    const model=onBaseplate(variant.design.ownedPlan?buildOwnedScene(options,variant):buildScene(options,variant),createAssembly)
     checkConnections(model.parts,model.joins,model.modules)
     if(model.stockFamily) {
       const attached=new Set(model.joins.flatMap(([support,child])=>{

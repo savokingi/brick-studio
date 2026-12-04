@@ -137,6 +137,10 @@ register('973c22h01','Торс с красными рукавами и жёлт�
 register('3626bpr0001','Голова минифигурки с улыбкой',2,1,3,{kind:'figure',studs:true,ldraw:'3626bp01',painted:true})
 register('3898','Колпак повара',2,1,2,{kind:'figure',originY:-0.8})
 register('3901','Короткая причёска минифигурки',2,1,1,{kind:'figure',originY:-0.4})
+register('3867','Пластина-основание 16 × 16',16,16,1,{kind:'baseplate',studs:true})
+register('3857','Пластина-основание 32 × 16',32,16,1,{kind:'baseplate',studs:true})
+register('3811','Пластина-основание 32 × 32',32,32,1,{kind:'baseplate',studs:true})
+register('4186','Пластина-основание 48 × 48',48,48,1,{kind:'baseplate',studs:true})
 
 export const legacyColors = {
   tan:['Песочный',0xe4cd9e,19], darkTan:['Тёмно-песочный',0x958a73,28],

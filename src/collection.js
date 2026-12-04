@@ -132,6 +132,7 @@ export function tuneToStock(parts,stock) {
   const swaps={}
   for(const part of missing) {
     const spec=catalog[part.id]
+    if(spec.kind==='baseplate') continue
     const pool=pools.get(compatible.has(spec.kind)?family(spec):part.id)??[]
     const feasible=pool.filter(item=>free.get(item.sku)>0)
     const match=feasible.find(item=>item.color===part.color)
@@ -149,6 +150,7 @@ export function applyStockSwaps(parts,swaps) {
     if(!Array.isArray(swap)) continue
     const [id,color]=swap
     const original=catalog[part.id],replacement=catalog[id]
+    if(original.kind==='baseplate') continue
     if(!replacement||!Object.hasOwn(colors,color)||
       !(id===part.id||compatible.has(original.kind)&&compatible.has(replacement.kind)&&family(original)===family(replacement))) continue
     const element=availability[id]?.[inventoryColor(color)]

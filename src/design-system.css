@@ -381,3 +381,9 @@ dialog .field input { width:100%; margin-top:8px; }
  *,*::before,*::after { animation:none!important; transition:none!important; scroll-behavior:auto!important; }
  button:active:not(:disabled) { transform:none; }
 }
+.foundation-options { grid-column:1/-1; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+#settings-parts>.field:has([name="foundation"]),.foundation-options>.field:has([name="baseplateCover"]),.foundation-options>.field-hint,.foundation-options>button { grid-column:1/-1; }
+.foundation-options>.field-hint { display:block; line-height:1.55; }
+.baseplate-preview { display:block; width:140px; height:110px; object-fit:contain; margin-inline:auto; }
+#baseplate-form>.muted { margin:0; line-height:1.55; }
+.text-action { padding:0; border:0; background:none; color:inherit; font:inherit; text-decoration:underline; text-underline-offset:3px; cursor:pointer; }

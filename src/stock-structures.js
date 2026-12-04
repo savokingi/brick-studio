@@ -2,6 +2,7 @@ import {catalog,colors,inventoryColor,isTransparent,sizeId} from './catalog.js'
 import availability from './availability.json' with {type:'json'}
 import {fitStockLayer} from './stock-builder.js'
 import {buildingType} from './building-types.js'
+import {foundationPlate} from './foundations.js'
 
 const colorKeys=new Map(Object.keys(colors).map(color=>[inventoryColor(color),color]))
 const neutral=['dark','gray','tan','darkTan','brown','black','white']
@@ -33,15 +34,15 @@ function stockParts(stock) {
   return [...stock].flatMap(([key,count])=>{
     const [id,colorId]=key.split('|'), p=catalog[id],color=colorKeys.get(+colorId)
     if(!p||!color||count<=0||!availability[id]?.[colorId]) return []
-    const plate=p.h===1&&p.kind==='plate'&&sizeId('plate',p.w,p.d)===id
+    const plate=p.h===1&&p.kind==='plate'&&sizeId('plate',p.w,p.d)===id,baseplate=p.kind==='baseplate'
     const block=walls.has(p.kind)&&p.studs&&p.h%3===0&&p.h<=18&&p.w<=8&&p.d<=3&&!isTransparent(color)
     const arch=archIds.has(id),tile=tileIds.has(id),plant=plantIds.has(id),ornament=roofEnds.has(id),fence=p.kind==='fence'
     const glass=p.kind==='panel'&&p.studs&&p.h>=6&&p.d===1&&isTransparent(color)
     const slope=slopes.has(id),window=Boolean(glazingIds[id]),insert=p.kind==='insert'&&isTransparent(color)
     const roundPlate=p.kind==='round'&&p.studs&&p.h===1&&p.w===2
     const supply=supplies.has(id),door=id==='60596'||id==='60623'||id==='92589'
-    if(!plate&&!block&&!arch&&!tile&&!plant&&!ornament&&!glass&&!fence&&!slope&&!window&&!insert&&!roundPlate&&!supply&&!door) return []
-    return [{id,key,color,count,plate,block,arch,tile,plant,ornament,glass,fence,slope,window,insert,roundPlate,supply,
+    if(!plate&&!baseplate&&!block&&!arch&&!tile&&!plant&&!ornament&&!glass&&!fence&&!slope&&!window&&!insert&&!roundPlate&&!supply&&!door) return []
+    return [{id,key,color,count,plate,baseplate,block,arch,tile,plant,ornament,glass,fence,slope,window,insert,roundPlate,supply,
       door,w:p.w,d:p.d,h:p.h,area:p.w*p.d}]
   })
 }
@@ -190,12 +191,26 @@ function structureBounds(options,{w,d}) {
   return {x0:x,x1:x+w,z0:z,z1:z+d}
 }
 
+function foundationPad(a,options,target,ordered) {
+  if(options.foundation!=='baseplate') return a.slab(target,0,ordered,true)
+  const plate=foundationPlate(options)
+  const part=a.take(p=>p.id===plate.id,[plate.color])
+  if(!part) return
+  const parts=[a.place(part,0,0,0,plate.rotation)]
+  if(options.baseplateCover==='finished') {
+    const floor=a.layer(target,p=>p.plate,ordered,1,true)
+    if(!floor) return
+    parts.push(...floor)
+  }
+  return {parts,top:options.baseplateCover==='finished'?2:1}
+}
+
 function buildVariant(entries,options,palette,{w,d},pad,family,detail) {
   const bounds=structureBounds(options,{w,d})
   const {x0:x,z0:z,x1,z1}=bounds,end=x1-1,back=z1-1
   const a=draft(entries,palette,bounds,options.partLimit,pad.parts)
   const {base,wall,roof}=palette, body=[wall,base,roof],cap=[roof,base,wall]
-  a.step('Соберите основание и перевяжите швы','site',pad.parts)
+  a.step(options.foundation==='baseplate'?'Возьмите пластину-основание':'Соберите основание и перевяжите швы','site',pad.parts)
   const y=pad.top
   const height=detail
   const mid=x+Math.floor(w/2)
@@ -589,9 +604,9 @@ function modularStockPlan(entries,options,palette,size,family,phase=0) {
   const trim=[palette.roof,palette.base,palette.wall]
   const greens=['leafGreen','brightGreen','green','olive','darkGreen']
   const structure=distinct([...trim,...neutral,...entries.filter(p=>p.plate&&!isTransparent(p.color)).map(p=>p.color)])
-  const pad=a.slab(rect(x,z,w,d),0,structure,true)
+  const pad=foundationPad(a,options,rect(x,z,w,d),structure)
   if(!pad) return
-  a.step('Перевяжите основание дома и тротуара','site',pad.parts)
+  a.step(options.foundation==='baseplate'?'Возьмите пластину-основание':'Перевяжите основание дома и тротуара','site',pad.parts)
   const lower={x,z:z+3,w,d:d-3}
   const setback=5-phase%2,side=Number(phase>=2)
   const upper=family==='terraces'?{x:x+phase,z:z+5,w:w-3,d:d-5}:
@@ -742,10 +757,11 @@ function modularStockPlan(entries,options,palette,size,family,phase=0) {
   }
   for(const [floor,room] of rooms.entries()) furnishStockFloor(a,room.box,room.y,room.module,room.wells,options.type,floor,palette)
   function addSideGarden() {
-    if(pad.top!==2) return 0
+    const ready=options.foundation==='baseplate'
+    if(!ready&&pad.top!==2) return 0
     for(const width of [12,10,8,6]) {
       if(x1+width>options.width) continue
-      const garden=a.transaction(()=>{
+      const garden=ready?{surface:{parts:[]}}:a.transaction(()=>{
         const link=a.take(p=>p.plate&&p.w===2&&p.d===2,structure)
         if(!link) return
         const bridge=a.place(link,x1-1,pad.top,z)
@@ -754,7 +770,7 @@ function modularStockPlan(entries,options,palette,size,family,phase=0) {
         return {bridge,surface}
       })
       if(!garden) continue
-      a.step('Пристройте садовый двор и соедините основания','site',[...garden.surface.parts,garden.bridge])
+      if(!ready) a.step('Пристройте садовый двор и соедините основания','site',[...garden.surface.parts,garden.bridge])
       const paving=[]
       for(let px=x1+1;px<x1+width-1;px++) {
         const tile=a.take(p=>p.tile&&p.w===1&&p.d===1,['gray','darkTan','tan',...trim])
@@ -800,9 +816,9 @@ function courtyardStockPlan(entries,options,palette,size) {
   const a=draft(entries,palette,bounds,options.partLimit,[],true)
   const body=[palette.wall,palette.base,palette.roof]
   const backing=distinct([...body,...neutral,...entries.filter(p=>p.plate&&!isTransparent(p.color)).map(p=>p.color)])
-  const pad=a.slab(rect(x,z,w,d),0,backing,true)
+  const pad=foundationPad(a,options,rect(x,z,w,d),backing)
   if(!pad) return
-  a.step('Перевяжите пластины основания двора','site',pad.parts)
+  a.step(options.foundation==='baseplate'?'Возьмите пластину-основание':'Перевяжите пластины основания двора','site',pad.parts)
   const y=pad.top,h=12,pz=z+3
   const hallWidth=w-4
   const pillars=[x+1,x+Math.floor(hallWidth/2),x+hallWidth-2]
@@ -861,7 +877,7 @@ export function stockPlanner(options,stock,reference) {
     if(!foundations.has(key)) {
       const b=structureBounds(options,size)
       const a=draft(entries,palette,b,options.partLimit)
-      foundations.set(key,a.slab(rect(b.x0,b.z0,size.w,size.d),0,[palette.base,palette.wall,palette.roof],true))
+      foundations.set(key,foundationPad(a,options,rect(b.x0,b.z0,size.w,size.d),[palette.base,palette.wall,palette.roof]))
     }
     return foundations.get(key)
   }
@@ -893,8 +909,8 @@ export function stockPlanner(options,stock,reference) {
     const choices=palettes.ordinary.slice(0,3)
     const start=seed%Math.min(3,choices.length)
     for(let floors=options.floors;floors>=1;floors--) {
-      const feasible=sizes.filter(([w,d])=>w<=options.width&&d<=options.depth&&w*d*(floors+1)<=area&&
-        w*d*(floors+1)*1.5<=plateArea&&(w+d-7)*12*floors<=wallArea*1.15)
+      const feasible=sizes.filter(([w,d])=>w<=options.width&&d<=options.depth&&w*d*(floors+(options.foundation==='baseplate'?0:1))<=area&&
+        w*d*(floors+(options.foundation==='baseplate'?0:1))*1.5<=plateArea&&(w+d-7)*12*floors<=wallArea*1.15)
       // Bound the search per storey count, leaving a compact fallback in the
       // sample instead of spending the entire budget on oversized failures.
       const sampled=[...new Set([...feasible.slice(0,5),...feasible.slice(-1)])]

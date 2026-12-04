@@ -1,3 +1,4 @@
 Part and color availability derived from Rebrickable elements.csv.gz, retrieved 2026-11-22.
 https://rebrickable.com/downloads/
 https://rebrickable.com/terms/
+Additional availability for 3811, 3857, 3867 and 4186 derived from the same dataset on 2026-12-04.

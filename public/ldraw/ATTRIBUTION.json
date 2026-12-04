@@ -3112,5 +3112,47 @@
     "author": "Steve Bliss [sbliss]",
     "license": "Licensed under CC BY 4.0 : see CAreadme.txt",
     "url": "https://library.ldraw.org/library/official/p/1-4con4.dat"
+  },
+  {
+    "name": "3811.dat",
+    "author": "James Jessiman",
+    "license": "Licensed under CC BY 4.0 : see CAreadme.txt",
+    "url": "https://library.ldraw.org/library/official/parts/3811.dat"
+  },
+  {
+    "name": "3857.dat",
+    "author": "James Jessiman",
+    "license": "Licensed under CC BY 4.0 : see CAreadme.txt",
+    "url": "https://library.ldraw.org/library/official/parts/3857.dat"
+  },
+  {
+    "name": "3867.dat",
+    "author": "James Jessiman",
+    "license": "Licensed under CC BY 4.0 : see CAreadme.txt",
+    "url": "https://library.ldraw.org/library/official/parts/3867.dat"
+  },
+  {
+    "name": "4186.dat",
+    "author": "Steve Bliss [sbliss]",
+    "license": "Licensed under CC BY 4.0 : see CAreadme.txt",
+    "url": "https://library.ldraw.org/library/official/parts/4186.dat"
+  },
+  {
+    "name": "s/3811s01.dat",
+    "author": "Mark Kennedy [mkennedy]",
+    "license": "Licensed under CC BY 4.0 : see CAreadme.txt",
+    "url": "https://library.ldraw.org/library/official/parts/s/3811s01.dat"
+  },
+  {
+    "name": "s/3857s01.dat",
+    "author": "Marc Giraudet [Mad_Marc]",
+    "license": "Licensed under CC BY 4.0 : see CAreadme.txt",
+    "url": "https://library.ldraw.org/library/official/parts/s/3857s01.dat"
+  },
+  {
+    "name": "stug-16x16.dat",
+    "author": "Steffen [Steffen]",
+    "license": "Licensed under CC BY 4.0 : see CAreadme.txt",
+    "url": "https://library.ldraw.org/library/official/p/stug-16x16.dat"
   }
 ]

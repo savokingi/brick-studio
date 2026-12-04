@@ -5,6 +5,7 @@ import { referenceLayout } from './reference-layouts.js'
 import { build, colors, editInteriorLayout, editVariant, generationRequest, inventory, newArchitecturalModel, newOwnedModel, normalize,
   resolveGenerationOptions, stockModelQuality, styles, types } from './generator.js'
 import {buildingTypes} from './building-types.js'
+import {baseplateColors,baseplateSizes,foundationDescription,ownedBaseplate} from './foundations.js'
 import { createViewer } from './viewer.js'
 import { catalog, inventoryColor } from './catalog.js'
 import availability from './availability.json' with {type:'json'}
@@ -63,7 +64,10 @@ function floorLabel(plans,floor,short=false) {
   const label=(floor+1)+'-й'+(short?'':' этаж')
   return atLevel.some(plan=>plan.attic)?label+' / чердак':label
 }
-const initial = { width: 24, depth: 24, floors: 2, type: 'bakery', style: 'old', mode: 'city', architecture: '' }
+const initial = { width: 24, depth: 24, floors: 2, type: 'bakery', style: 'old', mode: 'city', architecture: '',
+  foundation:'baseplate',baseplateSize:'auto',baseplateColor:'auto',baseplateCover:'bare' }
+const plateSizeOptions=Object.entries(baseplateSizes).map(([size,plate])=>`<option value="${size}">${plate.w} × ${plate.d}</option>`).join('')
+const partImage=id=>import.meta.env.BASE_URL+'part-images/'+id+(catalog[id]?.kind==='baseplate'?'.png':'.webp')
 
 document.querySelector('#app').innerHTML = `
 <header class="site-header">
@@ -122,11 +126,12 @@ document.querySelector('#app').innerHTML = `
           <label><input type="radio" name="mode" value="solo">${icon('cube',16)} Дом</label>
           <label><input type="radio" name="mode" value="street">${icon('grid',16)} Улица</label>
         </div></fieldset>
-        <fieldset class="lot-dimensions"><legend>${icon('ruler',16)} Размер участка <small>в пинах</small></legend><div class="dimensions">
+        <fieldset class="lot-dimensions" id="plot-dimensions"><legend>${icon('ruler',16)} Размер участка <small>в пинах</small></legend><div class="dimensions">
           <label>Ширина <input type="number" name="width" min="12" max="48" value="24" placeholder="Автоматически"></label>
           <span>×</span>
           <label>Длина <input type="number" name="depth" min="12" max="48" value="24" placeholder="Автоматически"></label>
         </div><small class="field-hint">Пустое поле — автоматически.</small></fieldset>
+        <p class="field-hint" id="baseplate-lot-hint" hidden>Размер участка задаёт готовая пластина. <button class="text-action" id="configure-baseplate" type="button">Настроить пластину</button></p>
         <label class="field">${icon('building',16)} Тип постройки<select name="type"><option value="auto">Автоматически</option>${groupedOptions(buildingTypes)}</select></label>
         <label class="field">Этажность<select name="floors"><option value="auto">Автоматически</option><option value="1">1 этаж</option><option value="2" selected>2 этажа</option><option value="3">3 этажа</option><option value="4">4 этажа</option><option value="5">5 этажей</option></select></label>
         </div>
@@ -139,6 +144,15 @@ document.querySelector('#app').innerHTML = `
         <label class="field">Покрытие пола<select name="flooring"><option value="auto">Автоматически</option><option value="studs">Открытые шипы</option><option value="mixed">Плитка и шипы</option><option value="tiled">Плитка</option></select></label><label class="field" id="architecture-field">Архитектура<select name="architecture"><option value="">Автоматически</option></select></label><label class="field" id="street-layout-field" hidden>План улицы<select name="streetLayout"><option value="">Автоматически</option>${select(streetPlans)}</select></label>
         </div>
         <div class="settings-fields" id="settings-parts" role="tabpanel" aria-labelledby="settings-parts-tab" hidden>
+          <label class="field">Основание<select name="foundation"><option value="baseplate">Готовая пластина</option><option value="built">Составная платформа</option></select></label>
+          <div class="foundation-options" id="baseplate-options">
+            <label class="field">Размер пластины<select name="baseplateSize"><option value="auto">Автоматически</option>${plateSizeOptions}</select></label>
+            <label class="field">Цвет пластины<select name="baseplateColor"><option value="auto">Автоматически</option></select></label>
+            <label class="field">Настил на пластине<select name="baseplateCover"><option value="bare">Без настила · открытые шипы</option><option value="finished">Полы и покрытие участка</option></select></label>
+            <small class="field-hint">Без настила стены и мебель ставятся прямо на пластину. Мелкие детали остаются для дома.</small>
+            <small class="field-hint" id="baseplate-stock"></small>
+            <button type="button" class="subtle" id="settings-add-baseplate">Добавить свою пластину</button>
+          </div>
           <label class="field">Лимит деталей<input type="number" name="partLimit" min="200" max="15000" placeholder="Автоматически"></label>
           <label class="field">Учитывать мои детали<select id="from-stock"><option value="auto">Автоматически</option><option value="off">Нет</option><option value="on">Да</option></select></label>
           <label class="field" id="stock-priority-field" hidden>Приоритет коллекции
@@ -275,7 +289,7 @@ document.querySelector('#app').innerHTML = `
     <button id="import-project" class="subtle">Импорт проекта</button><input type="file" id="project-file" accept=".json,application/json" hidden>
   </div>
   <div id="library-set-controls" hidden>
-    <div class="feature-actions"><button id="open-owned-set" class="primary">Добавить набор</button><button id="build-from-owned" class="dark">Собрать из коллекции</button><button id="check-owned" class="subtle">Сравнить с проектом</button><button id="add-loose-parts" class="subtle">Детали CSV</button><input id="loose-parts-file" type="file" accept=".csv,text/csv" hidden></div>
+    <div class="feature-actions"><button id="open-owned-set" class="primary">Добавить набор</button><button id="open-baseplate" class="subtle">Добавить пластину</button><button id="build-from-owned" class="dark">Собрать из коллекции</button><button id="check-owned" class="subtle">Сравнить с проектом</button><button id="add-loose-parts" class="subtle">Детали CSV</button><input id="loose-parts-file" type="file" accept=".csv,text/csv" hidden></div>
   </div>
   <div id="district-controls" hidden>
     <div class="feature-actions">
@@ -304,6 +318,18 @@ document.querySelector('#app').innerHTML = `
       <button class="primary" type="submit">Добавить набор</button>
       <p id="owned-status" role="status" class="muted"></p>
     </form>
+</dialog>
+<dialog id="baseplate-dialog" aria-labelledby="baseplate-heading"><div class="dialog-title"><h2 id="baseplate-heading">Добавить пластину</h2><form method="dialog"><button class="bare" aria-label="Закрыть">${icon('close')}</button></form></div>
+  <form id="baseplate-form" class="collection-form">
+    <p class="muted">Пластины из добавленных наборов уже учтены. Здесь добавляйте только отдельные пластины.</p>
+    <img id="baseplate-preview" class="baseplate-preview" src="${partImage('3811')}" alt="Пластина-основание">
+    <small class="field-hint">Показана форма пластины. Цвет выбирается ниже.</small>
+    <label class="field">Размер<select name="size">${plateSizeOptions}</select></label>
+    <label class="field">Цвет<select name="color"></select></label>
+    <label class="field">Количество пластин<input name="quantity" type="number" min="1" max="999" value="1" required></label>
+    <button class="primary" type="submit">Добавить в коллекцию</button>
+    <p id="baseplate-status" class="muted" role="status"></p>
+  </form>
 </dialog>
 <dialog id="parts-dialog"><div class="dialog-title"><div><h2>Детали</h2><p id="parts-summary"></p></div><form method="dialog"><button class="bare" aria-label="Закрыть">${icon('close')}</button></form></div><div class="parts-actions"><button id="model-inventory" class="subtle" aria-pressed="true">В модели</button><button id="shape-catalog" class="subtle" aria-pressed="false">Каталог форм</button><button id="owned-comparison" class="subtle" aria-pressed="false">Из моей коллекции</button><button id="download-parts" class="subtle">Скачать список CSV</button><button id="download-shortage" class="subtle" hidden>Скачать недостающее</button></div><div id="parts-list"></div><div id="parts-pager" class="pager" hidden></div></dialog>
 <dialog id="feature-dialog" class="feature-dialog"></dialog>
@@ -340,12 +366,42 @@ function updateStockFields() {
     ?'Размер, архитектура и палитра зависят от вашей коллекции. При малом запасе можно получить компактную сцену.'
     :priority==='size'?'Сохраняем план участка и показываем, каких деталей не хватает.'
     :'Сначала подбираем модель из вашей коллекции. Если подходящей сборки нет, покажем недостающие детали.'
+  updateFoundationFields()
 }
 function saveStockSettings() {
   updateStockFields()
   save('brick-stock-settings-v1',{mode:$('from-stock').value,priority:$('stock-priority').value})
 }
 $('from-stock').onchange=$('stock-priority').onchange=saveStockSettings
+function populatePlateColors(control,size,automatic=false) {
+  const previous=control.value
+  const available=size==='auto'?[...new Set(Object.keys(baseplateSizes).flatMap(baseplateColors))]:baseplateColors(size)
+  control.replaceChildren(...(automatic?[new Option('Автоматически','auto')]:[]),
+    ...available.map(color=>new Option(colors[color][0],color)))
+  control.value=[...control.options].some(option=>option.value===previous)?previous:
+    automatic?'auto':available.includes('brightGreen')?'brightGreen':available[0]
+}
+function updateFoundationFields() {
+  const ready=form.elements.foundation.value==='baseplate'
+  $('baseplate-options').hidden=!ready
+  $('plot-dimensions').hidden=ready
+  $('baseplate-lot-hint').hidden=!ready
+  const stock=ownedStock(owned)
+  const plates=[...stock].filter(([key,count])=>count>0&&catalog[key.split('|')[0]]?.kind==='baseplate')
+  const available=plates.reduce((sum,[,count])=>sum+count,0)
+  $('baseplate-stock').textContent=available?'Пластин в коллекции: '+available+'. Составы наборов учтены автоматически.':
+    usesCollection()?'В коллекции нет больших пластин. Добавьте свою пластину или выберите составную платформу.':
+      'Виртуальный проект использует одну пластину. Для сборки только из своих деталей добавьте её в коллекцию.'
+}
+form.elements.foundation.onchange=()=>{
+  save('brick-foundation-settings-v1',{initialized:true})
+  updateFoundationFields()
+}
+form.elements.baseplateSize.onchange=()=>{
+  populatePlateColors(form.elements.baseplateColor,form.elements.baseplateSize.value,true)
+  updateFoundationFields()
+}
+$('configure-baseplate').onclick=()=>selectSettingsTab('parts')
 updateStockFields()
 for(const [key,label] of Object.entries(schemes)) form.elements.architecture.append(new Option(label,key))
 for (const [id,profile] of Object.entries(profiles)) $('filter-profile').append(new Option(profile.label,id))
@@ -379,6 +435,11 @@ function formValues() {
 function setForm(options) {
   const {sitePlan,photoPalette,photoRoof,photoRhythm,reference}=options
   settingsExtras={sitePlan,photoPalette,photoRoof,photoRhythm,reference}
+  form.elements.foundation.value=options.foundation??'built'
+  form.elements.baseplateSize.value=options.baseplateSize??'auto'
+  populatePlateColors(form.elements.baseplateColor,form.elements.baseplateSize.value,true)
+  form.elements.baseplateColor.value=options.baseplateColor??'auto'
+  form.elements.baseplateCover.value=options.baseplateCover??'bare'
   form.elements.flooring.value=options.flooring??'auto'
   form.elements.direction.value=options.direction??options.style??'old'
   form.elements.architecture.value=options.architecture??''
@@ -394,6 +455,7 @@ function setForm(options) {
     !options.architecture&&!options.buildingForm&&!options.facadeStyle&&!options.streetLayout&&!options.partLimit&&options.flooring==='auto'
   if(allAutomatic||preset.value==='auto') preset.value=allAutomatic?'auto':''
   updateModeFields()
+  updateFoundationFields()
 }
 function updateModeFields() {
   const streetMode=form.elements.mode.value==='street'
@@ -422,6 +484,7 @@ function historyKey(options) {
   if(options.direction) base.push(options.direction)
   if(options.buildingForm||options.facadeStyle) base.push(options.buildingForm??'',options.facadeStyle??'')
   if(options.sitePlan||options.photoRoof||options.partLimit) base.push(JSON.stringify([options.sitePlan,options.photoRoof,options.photoPalette,options.photoRhythm,options.partLimit]))
+  base.push(options.foundation??'built',options.baseplateSize??'auto',options.baseplateColor??'auto',options.baseplateCover??'bare')
   return base.join('/')
 }
 function rememberVariant(key,variant) {
@@ -547,6 +610,7 @@ function message(text, user = false) {
 }
 function sync() {
   const { options, parts } = model
+  updateFoundationFields()
   const street=model.scheme==='street'
   const architecture=model.scheme?schemes[model.scheme]:''
   $('model-title').textContent=model.blueprint||model.ownedFootprint||model.form||model.referenceLayout||model.variant.design.massing?model.title:
@@ -560,7 +624,8 @@ function sync() {
   const attics=model.houses?.filter(house=>house.attic).length??0
   $('model-meta').textContent=[model.ownedFootprint?'Размер модели':street?'Участок улицы':types[options.type],
     model.ownedFootprint?null:model.direction?.label??model.finish?.label??styles[options.style],
-    dimensions,model.stockFamily&&floorCount===1?null:composition,attics?attics===1?'Чердак':'Чердаки: '+attics:null].filter(Boolean).join(' · ')
+    dimensions,model.stockFamily&&floorCount===1?null:composition,attics?attics===1?'Чердак':'Чердаки: '+attics:null,
+    model.foundation?foundationDescription(options):null].filter(Boolean).join(' · ')
   const modelReference=$('model-reference')
   modelReference.hidden=!model.reference||Boolean(model.direction&&!options.reference)
   if(model.reference) {
@@ -672,7 +737,7 @@ function renderStepParts(items) {
   $('step-parts').textContent='Совместите крышу с верхним рядом стен.'
   $('step-part-cards').hidden=!items.length
   $('step-part-cards').innerHTML=items.slice(stepPartPage*size,(stepPartPage+1)*size).map(p=>
-    '<div class="step-part"><img src="'+import.meta.env.BASE_URL+'part-images/'+p.id+'.webp" alt=""><span class="swatch" style="background:#'+colors[p.color][1].toString(16).padStart(6,'0')+'"></span><span>'+p.label+'<small>'+p.id+'</small></span><b>× '+p.count+'</b></div>').join('')
+    '<div class="step-part"><img src="'+partImage(p.id)+'" alt=""><span class="swatch" style="background:#'+colors[p.color][1].toString(16).padStart(6,'0')+'"></span><span>'+p.label+'<small>'+p.id+'</small></span><b>× '+p.count+'</b></div>').join('')
   pager('step-parts-pager',stepPartPage,count,next=>{stepPartPage=next;renderStepParts(items)})
 }
 
@@ -725,11 +790,13 @@ function generate(options,intent='generate') {
       const count=value=>value.toLocaleString('ru-RU')
       feedback.textContent=(next.stockRepeated?'Сохранили более вместительный подходящий вариант. ':'')+
         next.ownedFootprint.join(' × ')+' пинов · этажей: '+next.houses[0].floors+' · '+count(next.parts.length)+' из '+count(total)+
-        ' деталей коллекции. Все детали есть; размер ограничен доступными формами и цветами.'
+        ' деталей коллекции. '+(next.foundation?'Основание — одна готовая пластина '+next.foundation.w+' × '+next.foundation.d+'. ':'')+
+        'Все детали есть; размер ограничен доступными формами и цветами.'
       feedback.hidden=false
     }
   } catch (error) {
     console.error(error)
+    if(!model) openModel(newArchitecturalModel(initial))
     feedback.textContent=error.message||'Не получилось сгенерировать постройку.'
     feedback.hidden=false
     toast(feedback.textContent)
@@ -758,19 +825,21 @@ function stockSummary(candidate) {
 }
 
 function generateCandidate(request,history=[],intent='generate') {
-  const automatic=['width','depth','mode','type','floors','direction'].some(name=>request[name]==='auto')
+  const automatic=['width','depth','mode','type','floors','direction'].some(name=>request[name]==='auto')||
+    request.foundation==='baseplate'&&['baseplateSize','baseplateColor'].some(name=>request[name]==='auto')
   const former=model?.variant.request
   const stock=usesCollection()?ownedStock(owned):null
+  const priority=$('stock-priority').value
   const stockKey=stock?stockSignature(stock):undefined
   const sameRequest=former&&JSON.stringify(generationRequest(former))===JSON.stringify(generationRequest(request))
   const sameStock=!stock||model?.variant.stockSignature===stockKey
   const previous=intent==='variation'&&sameRequest&&sameStock?model.options:undefined
-  const options=resolveGenerationOptions(request,crypto.getRandomValues(new Uint32Array(1))[0],previous,stock)
+  const options=resolveGenerationOptions(request,crypto.getRandomValues(new Uint32Array(1))[0],previous,stock,
+    {allowMissingFoundation:priority!=='strict',matchFoundationToStock:priority!=='size'})
   const withRequest=candidate=>automatic||stock?{...candidate,variant:{...candidate.variant,request,...(stock?{stockSignature:stockKey}:{})}}:candidate
   if(stock&&!stock.size) throw Error('Добавьте наборы или CSV с деталями в библиотеку.')
   const shared=Object.values(histories).flat().filter(variant=>variant.version===9)
   const architecturalHistory=[...new Map([...shared,...history].map(variant=>[variant.signature,variant])).values()]
-  const priority=$('stock-priority').value
   if(stock&&priority!=='size') {
     let best,failure
     try {best=newArchitecturalModel(options,architecturalHistory,{intent,current:model?.variant,stock})}
@@ -1336,7 +1405,7 @@ function showParts(mode='model') {
   if(showCatalog) {
     renderPartRows(Object.values(catalog).sort((a,b)=>a.label.localeCompare(b.label,'ru')),part=>{
       const variants=Object.keys(availability[part.id]??{}).length
-      return `<div class="inventory-row catalog-row"><img class="part-preview" loading="lazy" src="${import.meta.env.BASE_URL}part-images/${part.id}.webp" alt=""><span>${part.label}<small>${part.id} · Цветов в базе ${variants}</small></span></div>`
+      return `<div class="inventory-row catalog-row"><img class="part-preview" loading="lazy" src="${partImage(part.id)}" alt=""><span>${part.label}<small>${part.id} · Цветов в базе ${variants}</small></span></div>`
     })
     return
   }
@@ -1347,12 +1416,12 @@ function showParts(mode='model') {
     const findColor=id=>Object.keys(colors).find(color=>inventoryColor(color)===id)
     renderPartRows(result.rows.slice().sort((a,b)=>b.missing-a.missing),part=>{
       const swaps=part.substitutes.map(({color,quantity})=>quantity+' × '+(colors[findColor(color)]?.[0]??'цвет '+color)).join(', ')
-      return `<div class="inventory-row"><img class="part-preview" src="${import.meta.env.BASE_URL}part-images/${part.id}.webp" alt=""><span class="swatch" style="background:#${colors[part.color][1].toString(16).padStart(6,'0')}"></span><span>${part.label}<small>${colors[part.color][0]} · ${part.id}</small>${swaps?'<small>Замена того же артикула: '+swaps+'</small>':''}</span><strong>${part.have} / ${part.count}</strong></div>`
+      return `<div class="inventory-row"><img class="part-preview" src="${partImage(part.id)}" alt=""><span class="swatch" style="background:#${colors[part.color][1].toString(16).padStart(6,'0')}"></span><span>${part.label}<small>${colors[part.color][0]} · ${part.id}</small>${swaps?'<small>Замена того же артикула: '+swaps+'</small>':''}</span><strong>${part.have} / ${part.count}</strong></div>`
     })
     return
   }
   renderPartRows(used,part=>`
-    <div class="inventory-row"><img class="part-preview" src="${import.meta.env.BASE_URL}part-images/${part.id}.webp" alt=""><span class="swatch" style="background:#${colors[part.color][1].toString(16).padStart(6,'0')}"></span><span>${part.label}<small>${colors[part.color][0]} · ${part.id}${part.element?' · '+part.element:''}</small></span><strong>× ${part.count}</strong></div>`)
+    <div class="inventory-row"><img class="part-preview" src="${partImage(part.id)}" alt=""><span class="swatch" style="background:#${colors[part.color][1].toString(16).padStart(6,'0')}"></span><span>${part.label}<small>${colors[part.color][0]} · ${part.id}${part.element?' · '+part.element:''}</small></span><strong>× ${part.count}</strong></div>`)
 }
 $('open-parts').onclick=()=>{showParts();$('parts-dialog').showModal()}
 $('model-inventory').onclick=()=>showParts()
@@ -1526,10 +1595,11 @@ function showLibrary() {
       const loose=item.id.startsWith('csv-')
       const quantity=document.createElement('input')
       const quantityLabel=document.createElement('label')
+      const baseplate=item.kind==='baseplate'
       quantity.type='number';quantity.min=1;quantity.max=999;quantity.value=item.quantity
-      quantity.setAttribute('aria-label','Количество наборов '+item.title)
+      quantity.setAttribute('aria-label',(baseplate?'Количество пластин ':'Количество наборов ')+item.title)
       quantityLabel.className='quantity-label'
-      quantityLabel.append('Копии',quantity)
+      quantityLabel.append(baseplate?'Пластин':'Копии',quantity)
       quantity.onchange=()=>{
         const value=Number(quantity.value)
         if(Number.isInteger(value)&&value>=1&&value<=999) item.quantity=value
@@ -1545,7 +1615,10 @@ function showLibrary() {
         actions.unshift(link)
       }
       const count=item.parts.reduce((sum,row)=>sum+row[2],0)*item.quantity
-      const label=loose?count+' деталей из CSV':item.id+' · '+item.quantity+' шт. · '+count+' деталей в составе'
+      const plateColor=baseplate?Object.keys(colors).find(color=>inventoryColor(color)===item.parts[0][1]):null
+      const label=loose?count+' деталей из CSV':baseplate?
+        item.parts[0][0]+' · '+(colors[plateColor]?.[0]??'')+' · '+item.quantity+' шт.':
+        item.id+' · '+item.quantity+' шт. · '+count+' деталей в составе'
       return libraryCard(item.title,label,actions)
     })
     if(!owned.length) out.append(libraryCard('Добавьте первый набор','Номер или ссылка на набор LEGO помогут найти его состав.',[]))
@@ -1645,6 +1718,41 @@ $('district-export').onclick=()=>{if(districtModel) download('kirpichik-ulitsa.l
 
 for(const button of document.querySelectorAll('[data-library]')) button.onclick=()=>{libraryTab=button.dataset.library;libraryPage=0;showLibrary()}
 $('open-owned-set').onclick=()=>$('owned-set-dialog').showModal()
+function updatePlateDialog() {
+  const fields=$('baseplate-form').elements
+  populatePlateColors(fields.color,fields.size.value)
+  const plate=baseplateSizes[fields.size.value]
+  $('baseplate-preview').src=partImage(plate.id)
+  $('baseplate-preview').alt='Пластина '+plate.w+' × '+plate.d+' пинов'
+}
+function openBaseplateDialog() {
+  const fields=$('baseplate-form').elements
+  fields.size.value=form.elements.baseplateSize.value==='auto'?'32x32':form.elements.baseplateSize.value
+  fields.quantity.value='1'
+  $('baseplate-status').textContent=''
+  updatePlateDialog()
+  $('baseplate-dialog').showModal()
+}
+$('open-baseplate').onclick=$('settings-add-baseplate').onclick=openBaseplateDialog
+$('baseplate-form').elements.size.onchange=updatePlateDialog
+$('baseplate-form').onsubmit=event=>{
+  event.preventDefault()
+  const fields=event.target.elements
+  try {
+    const item=ownedBaseplate(fields.size.value,fields.color.value,Number(fields.quantity.value))
+    const existing=owned.find(entry=>entry.id===item.id)
+    item.quantity+=existing?.quantity??0
+    if(item.quantity>999) throw Error('В коллекции можно учесть до 999 одинаковых пластин.')
+    owned=[item,...owned.filter(entry=>entry.id!==item.id)]
+    save('brick-owned-v1',owned)
+    $('baseplate-dialog').close()
+    libraryPage=0
+    showLibrary()
+    updateFoundationFields()
+    if(model) sync()
+    toast('Пластина добавлена в коллекцию.')
+  } catch(error) {$('baseplate-status').textContent=error.message}
+}
 
 $('owned-set-form').onsubmit=async event=>{
   event.preventDefault()
@@ -1741,17 +1849,24 @@ $('project-preset').onchange=event=>applyPreset(event.target.value)
 
 $('open-lot').onclick=()=>{
   const request=formValues()
-  const options=normalize({...request,width:request.width==='auto'?model?.options.width:request.width,
-    depth:request.depth==='auto'?model?.options.depth:request.depth,mode:'street',reference:'',buildingForm:''})
-  openSiteEditor($('feature-dialog'),{
-    width:options.width,depth:options.depth,plan:options.sitePlan??[],
-    onSave(plan) {
-      const next=generationRequest({...request,width:options.width,depth:options.depth,mode:'street',reference:'',buildingForm:'',
-        sitePlan:plan,streetLayout:plan?'custom':''})
-      setForm(next)
-      if(plan) requestGeneration(next)
-    }
-  })
+  try {
+    const options=resolveGenerationOptions({...request,width:request.width==='auto'?model?.options.width:request.width,
+      depth:request.depth==='auto'?model?.options.depth:request.depth,mode:'street',reference:'',buildingForm:'',sitePlan:undefined},
+      crypto.getRandomValues(new Uint32Array(1))[0],undefined,usesCollection()?ownedStock(owned):undefined,
+      {allowMissingFoundation:$('stock-priority').value!=='strict',matchFoundationToStock:$('stock-priority').value!=='size'})
+    const plan=request.sitePlan??[]
+    const invalid=validateSitePlan(plan,options.width,options.depth)
+    openSiteEditor($('feature-dialog'),{
+      width:options.width,depth:options.depth,plan:invalid?[]:plan,
+      onSave(plan) {
+        const next=generationRequest({...request,width:options.width,depth:options.depth,mode:'street',reference:'',buildingForm:'',
+          sitePlan:plan,streetLayout:plan?'custom':''})
+        setForm(next)
+        if(plan) requestGeneration(next)
+      }
+    })
+    if(invalid) toast('Предыдущие зоны не помещаются на этой пластине. Создайте новый план участка.')
+  } catch(error) {toast(error.message)}
 }
 
 $('open-photo').onclick=()=>{
@@ -1939,6 +2054,16 @@ try {
   else if(current?.options) {setForm(current.options);generate(formValues())}
   else {setForm(initial);generate(initial)}
 } catch {setForm(initial);generate(initial)}
+
+if(!read('brick-foundation-settings-v1',{}).initialized) {
+  form.elements.foundation.value='baseplate'
+  form.elements.baseplateSize.value='auto'
+  populatePlateColors(form.elements.baseplateColor,'auto',true)
+  form.elements.baseplateColor.value='auto'
+  form.elements.baseplateCover.value='bare'
+  updateFoundationFields()
+  save('brick-foundation-settings-v1',{initialized:true})
+}
 
 
 

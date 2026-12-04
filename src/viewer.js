@@ -7,9 +7,10 @@ const cache=new Map(), materials=new Map()
 const fixedColors=new Map(Object.entries(colors).map(([key,[,,code]])=>[code,key]))
 let assetsPromise
 export function loadParts() {
+  const version='baseplates-v1'
   if(!assetsPromise) assetsPromise=Promise.all([
-    fetch(import.meta.env.BASE_URL+'parts.json').then(r=>{if(!r.ok)throw new Error('Каталог недоступен');return r.json()}),
-    fetch(import.meta.env.BASE_URL+'parts.bin').then(r=>{if(!r.ok)throw new Error('Геометрия недоступна');return r.arrayBuffer()})
+    fetch(import.meta.env.BASE_URL+'parts.json?v='+version).then(r=>{if(!r.ok)throw new Error('Каталог недоступен');return r.json()}),
+    fetch(import.meta.env.BASE_URL+'parts.bin?v='+version).then(r=>{if(!r.ok)throw new Error('Геометрия недоступна');return r.arrayBuffer()})
   ]).then(([manifest,buffer])=>{
     for(const [id,meta] of Object.entries(manifest)) {
       const geometry=new THREE.BufferGeometry()
