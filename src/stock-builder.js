@@ -34,34 +34,54 @@ function cells(x,z,w,d) {
   return result
 }
 
-export function fitStockLayer(target,pool,remaining,y,{across=true,support,rotate=true,limit=1800}={}) {
+export function fitStockLayer(target,pool,remaining,y,{across=true,support,rotate=true,limit=1800,bondTo}={}) {
   const available=pool.filter(part=>(remaining.get(part.key)??0)>0)
   if(available.reduce((sum,part)=>sum+part.area*remaining.get(part.key),0)<target.length) return null
   const ordered=target.slice().sort((a,b)=>across?a[1]-b[1]||a[0]-b[0]:a[0]-b[0]||a[1]-b[1])
   const open=new Set(ordered.map(([x,z])=>token(x,z)))
   const pieces=[]
+  const below=new Map(bondTo?.flatMap(([id,x,,z,,angle],index)=>{
+    const p=catalog[id],w=angle%180?p.d:p.w,d=angle%180?p.w:p.d
+    return cells(x,z,w,d).map(([x,z])=>[token(x,z),index])
+  }))
+  const parents=bondTo?.map((_,i)=>i)
+  const root=i=>parents[i]===i?i:root(parents[i])
   const orientations=available.flatMap(item=>!rotate||item.w===item.d?[{...item,angle:0}]
     :[{...item,angle:0},{...item,w:item.d,d:item.w,angle:90}])
     .sort((a,b)=>b.area-a.area||(across?b.w-a.w:b.d-a.d))
   let visits=0
   function place(index) {
-    if(!open.size) return true
+    if(!open.size) return !parents||parents.every((_,i)=>root(i)===root(0))
     if(++visits>limit) return false
     while(index<ordered.length&&!open.has(token(...ordered[index]))) index++
     if(index>=ordered.length) return false
     const [x,z]=ordered[index]
-    for(const {id,color,key,w,d,angle} of orientations) {
+    function* placements() {
+      for(const part of orientations) {
+        if(!(remaining.get(part.key)>0)) continue
+        const footprint=cells(x,z,part.w,part.d).map(([x,z])=>token(x,z))
+        if(!footprint.every(cell=>open.has(cell))||support&&!footprint.some(cell=>support.has(cell))) continue
+        const touched=parents?[...new Set(footprint.map(cell=>below.get(cell)).filter(i=>i!==undefined))]:[]
+        const roots=parents?[...new Set(touched.map(root))]:[]
+        const repeatsSeam=touched.length===1&&part.area===catalog[bondTo[touched[0]][0]].w*catalog[bondTo[touched[0]][0]].d
+        yield {...part,footprint,roots,repeatsSeam}
+      }
+    }
+    const choices=parents?[...placements()].sort((a,b)=>b.roots.length-a.roots.length||
+      Number(a.repeatsSeam)-Number(b.repeatsSeam)||b.area-a.area):placements()
+    for(const {id,color,key,angle,footprint,roots} of choices) {
       const quantity=remaining.get(key)??0
-      if(!quantity) continue
-      const footprint=cells(x,z,w,d).map(([x,z])=>token(x,z))
-      if(!footprint.every(cell=>open.has(cell))||support&&!footprint.some(cell=>support.has(cell))) continue
+      const merged=roots.slice(1).map(i=>[i,parents[i]])
+      for(const [i] of merged) parents[i]=roots[0]
       remaining.set(key,quantity-1)
       footprint.forEach(cell=>open.delete(cell))
       pieces.push([id,x,y,z,color,angle])
       if(place(index+1)) return true
       pieces.pop()
+      for(const [i,parent] of merged) parents[i]=parent
       footprint.forEach(cell=>open.add(cell))
       remaining.set(key,quantity)
+      if(visits>=limit) break
     }
     return false
   }
@@ -245,16 +265,19 @@ export function* ownedPlans(options,stock,seed,reference) {
 export function buildOwnedScene(options,variant) {
   const plan=variant.design.ownedPlan
   const {x0,x1,z0,z1}=plan.bounds??{}
+  const floors=plan.floors??1
+  const floorBases=plan.floorBases??(floors===2?[0,plan.floorY]:[0])
   if(![x0,x1,z0,z1,plan.roofY].every(Number.isInteger)||x0<0||z0<0||x1<=x0||z1<=z0||
     x1>options.width||z1>options.depth||!Array.isArray(plan.groups)||plan.groups.length>96||
-    plan.floors!==undefined&&(plan.floors!==2||!Number.isInteger(plan.floorY)||plan.floorY<=0||plan.floorY>=plan.roofY)) {
+    !Number.isInteger(floors)||floors<1||floors>5||!Array.isArray(floorBases)||floorBases.length!==floors||floorBases[0]!==0||
+    floorBases.some((base,i)=>!Number.isInteger(base)||base<0||base>=plan.roofY||i>0&&base<=floorBases[i-1])) {
     throw Error('Некорректная схема постройки из коллекции.')
   }
   const a=createAssembly(options)
-  const house={id:'house-1',label:'Постройка',bounds:plan.bounds,type:options.type,style:options.style,floors:plan.floors??1,roof:plan.roof,stairs:[],colorIndex:0}
+  const house={id:'house-1',label:'Постройка',bounds:plan.bounds,type:options.type,style:options.style,floors,roof:plan.roof,stairs:[],colorIndex:0}
   a.addModule('ground','Основание и стены',0)
   let module='ground'
-  const stages=plan.floors===2?['ground','upper','roof']:['ground','roof']
+  const stages=[...Array.from({length:floors},(_,i)=>i===0?'ground':i===1?'upper':'upper-'+i),'roof']
   const objects=Array.from({length:house.floors},()=>[])
   for(const group of plan.groups) {
     if(!stages.includes(group.module)||stages.indexOf(group.module)<stages.indexOf(module)||
@@ -263,12 +286,12 @@ export function buildOwnedScene(options,variant) {
     }
     if(group.module!==module) {
       module=group.module
-      if(module==='upper') a.addModule('upper','Съёмный второй этаж',plan.floorY)
-      else a.addModule('roof','Съёмная крыша',plan.roofY)
+      if(module==='roof') a.addModule('roof','Съёмная крыша',plan.roofY)
+      else a.addModule(module,'Съёмный этаж '+(stages.indexOf(module)+1),floorBases[stages.indexOf(module)])
     }
-    const floor=module==='roof'?house.floors:Number(module==='upper')
+    const floor=stages.indexOf(module)
     a.context({building:house,role:group.role,floor,
-      section:module==='roof'?'Крыша':module==='upper'?'Второй этаж':'Первый этаж',cut:false})
+      section:module==='roof'?'Крыша':'Этаж '+(floor+1),cut:false})
     const start=a.parts.length
     a.step(group.title)
     let previous
@@ -282,7 +305,7 @@ export function buildOwnedScene(options,variant) {
       if(!element) throw Error('Неизвестное сочетание детали и цвета.')
       const index=a.add(id,x,y,z,color,rotation,mount==='pane'?previous:null)
       a.parts[index].element=element
-      if(module!=='roof'&&group.role==='wall') a.parts[index].cut=group.cut||z===house.bounds.z0+(plan.floors===2?3:1)
+      if(module!=='roof'&&group.role==='wall') a.parts[index].cut=group.cut||z===(plan.facades?.[floor]??house.bounds.z0+(floors>1?3:1))
       previous=index
     }
     if(group.role==='interior'&&objects[floor]) objects[floor].push({name:group.object??'Скамья',start,end:a.parts.length,floor})

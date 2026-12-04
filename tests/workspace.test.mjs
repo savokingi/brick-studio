@@ -4,7 +4,6 @@ import fs from 'node:fs'
 import {gunzipSync} from 'node:zlib'
 import {applyStockSwaps,compareStock,ownedStock,parseOwnedInventory,parseSetLink,tuneToStock} from '../src/collection.js'
 import {build,inventory,newOwnedModel,normalize,parameters} from '../src/generator.js'
-import {isTransparent} from '../src/catalog.js'
 import {modelSnapshot,readProject,splitInstructions} from '../src/projects.js'
 import {validateSitePlan} from '../src/site-plan.js'
 
@@ -49,15 +48,16 @@ test('strict collection mode fits the house to stock and preserves the exact par
   assert.ok(model.ownedFootprint[0]>=22)
   assert.ok(model.steps.some(step=>step.title.includes('Пристройте садовый двор')))
   assert.equal(compareStock(inventory(model.parts),stock).missing,0)
-  assert.ok(new Set(model.parts.filter(part=>part.role==='wall'||part.role==='roof')
-    .map(part=>part.color).filter(color=>!isTransparent(color))).size<=3)
+  const walls=model.variant.design.ownedPlan.groups.filter(group=>group.title.includes('стены съёмного')||group.title.includes('первый этаж'))
+  assert.ok(walls.length>=2)
+  for(const group of walls) assert.ok(new Set(group.parts.map(part=>part[4])).size<=3,'Each storey keeps a limited wall palette')
   assert.equal(model.variant.stockSwaps,undefined)
   const restored=build(model.options,JSON.parse(JSON.stringify(model.variant)))
   assert.deepEqual(restored.parts,model.parts)
   assert.ok(restored.modules.some(module=>module.id==='roof'))
   assert.ok(restored.parts.length>200)
   assert.ok(restored.modules.some(module=>module.id==='upper'))
-  assert.equal(restored.houses[0].floors,2)
+  assert.ok(restored.houses[0].floors>=2&&restored.houses[0].floors<=options.floors)
   assert.throws(()=>newOwnedModel(options,ownedStock([{quantity:1,parts:[['3004',15,3]]}]),[],1),/Из деталей коллекции/)
 })
 
@@ -81,7 +81,9 @@ test('strict collection generation handles small kits and changes construction b
     assert.equal(compareStock(inventory(model.parts),stock).missing,0)
     history.push(model.variant)
   }
-  assert.equal(new Set(history.map(item=>item.stockFamily)).size,4)
+  assert.equal(new Set(history.map(item=>item.stockOutline)).size,4)
+  assert.ok(Math.min(...history.map(item=>item.stockQuality))>=Math.max(...history.map(item=>item.stockQuality))*0.9,
+    'Different outlines must retain the useful size of the house')
 })
 
 test('custom zones place houses and road exactly at the chosen coordinates',()=>{

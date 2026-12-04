@@ -67,6 +67,15 @@ export function ownedStock(sets) {
   return stock
 }
 
+export function stockSignature(stock) {
+  let hash=2166136261,total=0
+  for(const [sku,count] of [...stock].sort(([a],[b])=>a.localeCompare(b))) {
+    total+=count
+    for(const char of sku+':'+count+';') hash=Math.imul(hash^char.charCodeAt(0),16777619)
+  }
+  return [stock.size,total,(hash>>>0).toString(36)].join('/')
+}
+
 export function compareStock(inventory,stock) {
   const used=new Map()
   const rows=inventory.map(part=>{

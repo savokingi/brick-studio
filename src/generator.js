@@ -84,7 +84,7 @@ export function generationRequest(options) {
   return request
 }
 
-export function resolveGenerationOptions(request,seed,previous) {
+export function resolveGenerationOptions(request,seed,previous,stock) {
   const proposed={...request}
   const roll=random(seed)
   const pick=values=>values[Math.floor(roll()*values.length)]
@@ -112,6 +112,9 @@ export function resolveGenerationOptions(request,seed,previous) {
     (name==='width'?zone.x+zone.w:zone.z+zone.d)+Number(zone.kind==='house')))
   function chooseDimension(name,sizes,minimum,other){
     if(request[name]!=='auto') return
+    // The stock planner finds a feasible footprint. An unrelated random small
+    // lot must not cap a large collection before that search even starts.
+    if(stock?.size) {proposed[name]=previous?.[name]??48;return}
     const required=Math.max(minimum,siteSize(name))
     const targets=sizes.filter(size=>size>=required&&size*(Number(other)||size)<=limit*0.48)
     proposed[name]=Math.max(required,previous?.[name]??(targets.length?pick(targets):required))
@@ -125,7 +128,11 @@ export function resolveGenerationOptions(request,seed,previous) {
     const compact=proposed.width<16||proposed.depth<16||limit<650
     const singleFloor=form?.scheme==='cabin'||form?.scheme==='wharf'||['cabin','wharf'].includes(proposed.architecture)
     const tall=['home','hotel','apartment','office'].includes(proposed.type)&&proposed.width>=26&&proposed.depth>=24
-    proposed.floors=singleFloor||compact?1:previous?.floors??pick(tall?[2,3,4]:[1,2,3])
+    const stockCount=stock?[...stock].reduce((count,[key,quantity])=>{
+      const part=catalog[key.split('|')[0]]
+      return count+(part&&['brick','plate','masonry','log','fluted','panel'].includes(part.kind)?quantity:0)
+    },0):0
+    proposed.floors=singleFloor||compact?1:previous?.floors??(stock?.size?Math.min(3,1+Math.floor(stockCount/500)):pick(tall?[2,3,4]:[1,2,3]))
   }
   return normalize(proposed)
 }
@@ -498,13 +505,26 @@ function checkConnections(parts,joins,modules) {
     }
     for(const index of indices) {
       const part=parts[index]
-      if(!supported.has(index)&&part.y!==0&&part.y!==module.base) throw new Error('У детали отсутствует опора')
+      if(!supported.has(index)&&part.y!==0&&part.y!==module.base) throw new Error('У детали отсутствует опора: '+[part.id,part.x,part.y,part.z,module.id].join('/'))
     }
   }
 }
 
+export function stockModelQuality(model,request) {
+  const plan=model.variant.design.ownedPlan
+  const area=plan?.floorArea??model.houses.reduce((sum,house)=>sum+
+    Math.max(0,house.bounds.x1-house.bounds.x0-2)*Math.max(0,house.bounds.z1-house.bounds.z0-2)*house.floors,0)
+  const floors=Math.max(1,...model.houses.map(house=>house.floors))
+  const fit=Math.min(1,floors/(request.floors??2))
+  const furnished=model.interiors.reduce((sum,room)=>sum+Math.min(6,room.objects.filter(object=>
+    !/вазон|скамья.*сад|растени/i.test(object.name)).length),0)
+  const building=['garden','gate','landscape','monument','courtyard'].includes(model.stockFamily)?0.35:1
+  return building*(area*(0.65+0.35*fit)+furnished*8+Math.sqrt(model.parts.length)*2)
+}
+
 export function newOwnedModel(rawOptions,stock,history=[],seed=crypto.getRandomValues(new Uint32Array(1))[0],intent='generate') {
-  const options=normalize({...rawOptions,mode:'solo',architecture:'house',buildingForm:'',floors:1,reference:'',sitePlan:undefined})
+  const stockRequest=JSON.stringify(normalize(rawOptions))
+  const options=normalize({...rawOptions,mode:'solo',architecture:'house',buildingForm:'',reference:'',sitePlan:undefined})
   const reference=referenceLayout(rawOptions.reference)
   const direction=architectureDirection(rawOptions.direction)
   const finish=facadeStyle(rawOptions.facadeStyle)??(direction&&!reference?facadeStyle(direction.facades[seed%direction.facades.length]):undefined)
@@ -512,46 +532,55 @@ export function newOwnedModel(rawOptions,stock,history=[],seed=crypto.getRandomV
   const seen=new Set(history.map(item=>item.signature))
   const outlines=new Set(history.slice(-12).map(item=>item.stockOutline))
   const planner=stockPlanner(options,stock,layout)
-  let repeated
+  let best,bestScore=-Infinity
   function candidate(plan) {
     const stockOutline=[plan.family??'house',plan.bounds.x1-plan.bounds.x0,plan.bounds.z1-plan.bounds.z0,
       plan.roofY,plan.roof,plan.geometry].join('/')
     const signature=[stockOutline,...Object.values(plan.colors)].join('/')
-    if(repeated&&seen.has(signature)) return
     const variant={version:8,seed,stockOnly:true,design:{scheme:'house',palette:0,ownedPlan:plan},
-      signature,stockOutline,stockFamily:plan.family??'house'}
+      signature,stockOutline,stockFamily:plan.family??'house',stockRequest}
     let model
     try { model=build({...options,floors:plan.floors??1},variant) }
     catch { return }
-    if(compareStock(inventory(model.parts),stock).missing) return
-    if(!seen.has(signature)&&!outlines.has(stockOutline)) return model
-    repeated??=model
+    if(compareStock(inventory(model.parts),stock).missing) return false
+    const repeated=seen.has(signature)||outlines.has(stockOutline)
+    const quality=stockModelQuality(model,options)
+    // Novelty is a tie-breaker: a new miniature must not displace a useful house.
+    const score=quality*(repeated?1:1.08)
+    if(score>bestScore) {
+      best={...model,...(repeated?{stockRepeated:true}:{}),variant:{...model.variant,stockQuality:quality}}
+      bestScore=score
+    }
+    return quality
+  }
+  const previous=history.filter(item=>item.stockRequest===stockRequest&&item.design?.ownedPlan&&item.design.ownedPlan.floors<=options.floors)
+    .sort((a,b)=>(b.stockQuality??0)-(a.stockQuality??0))[0]
+  if(previous&&(!options.partLimit||previous.design.ownedPlan.groups.reduce((n,group)=>n+group.parts.length,0)<=options.partLimit)) {
+    candidate(previous.design.ownedPlan)
   }
   const families=rankedStockFamilies(options,history,intent,seed)
-  const previousFamilies=new Set(intent==='different'?history.map(item=>item.stockFamily):[])
   const modularFamilies=['terraces','arcade','workshop','pavilion']
-  function* plansFor(group,courtyard) {
-    for(const family of group) {
-      if(modularFamilies.includes(family)) yield* planner.modular(family,seed)
+  let familiesChecked=0
+  const strongest=history.filter(item=>item.stockQuality&&item.stockRequest===stockRequest).sort((a,b)=>b.stockQuality-a.stockQuality)[0]
+  const ordered=[...new Set([families.find(family=>modularFamilies.includes(family)),strongest?.stockFamily,...families])].filter(Boolean)
+  for(const family of ordered) {
+    if(!modularFamilies.includes(family)) continue
+    let familyQuality=0
+    for(const plan of planner.modular(family,seed)) {
+      familyQuality=candidate(plan)
+      if(familyQuality) {familiesChecked++;break}
     }
-    if(courtyard) yield* planner.courtyards()
-    for(const family of group) yield* planner.plans(family,seed)
+    if(familiesChecked>=2||familyQuality&&(!strongest||familyQuality>=strongest.stockQuality*0.92)) break
   }
-  const newFamilies=families.filter(family=>!previousFamilies.has(family))
-  const usedFamilies=families.filter(family=>previousFamilies.has(family))
-  function* rankedPlans() {
-    yield* plansFor(newFamilies,!previousFamilies.has('courtyard'))
-    yield* plansFor(usedFamilies,previousFamilies.has('courtyard'))
+  if(best) return best
+  let checked=0
+  function* smallPlans() {
+    for(const family of families) yield* planner.plans(family,seed)
+    yield* planner.courtyards()
+    yield* ownedPlans(options,stock,seed,layout)
   }
-  for(const plan of rankedPlans()) {
-    const next=candidate(plan)
-    if(next) return next
-  }
-  if(!repeated) for(const plan of ownedPlans(options,stock,seed,layout)) {
-    const next=candidate(plan)
-    if(next) return next
-  }
-  if(repeated) return {...repeated,stockRepeated:true}
+  for(const plan of smallPlans()) if(candidate(plan)&&++checked>=6) break
+  if(best) return best
   throw Error('Из деталей коллекции не удалось подобрать постройку с устойчивым основанием. Добавьте пластины или второй набор.')
 }
 

@@ -79,7 +79,8 @@ function draft(entries,palette,bounds,limit,foundation=[],extended=false) {
   function step(title,role,parts,{module='ground',cut=false,object}={}) {
     if(!parts.length) return
     const group={title,role,module,parts,cut,object}
-    const nextModule=module==='ground'?groups.findIndex(item=>item.module!=='ground'):-1
+    const order=name=>name==='ground'?0:name==='roof'?Infinity:name==='upper'?1:Number(name.slice(6))
+    const nextModule=groups.findIndex(item=>order(item.module)>order(module))
     if(nextModule<0) groups.push(group)
     else groups.splice(nextModule,0,group)
   }
@@ -88,17 +89,17 @@ function draft(entries,palette,bounds,limit,foundation=[],extended=false) {
       .filter(part=>part[2]>=y).flatMap(part=>footprint(part).map(([x,z])=>cell(x,z)))))
     return target.every(([x,z])=>!occupied.has(cell(x,z)))
   }
-  function fit(target,pool,y,across,stock=remaining) {
-    return fitStockLayer(target,pool,stock,y,{across,limit:extended?Math.max(260,target.length*3):120})
+  function fit(target,pool,y,across,stock=remaining,bondTo,support) {
+    return fitStockLayer(target,pool,stock,y,{across,bondTo,support,limit:extended?Math.max(400,target.length*4):120})
   }
-  function layer(target,kind,ordered,y,across) {
+  function layer(target,kind,ordered,y,across,support) {
     for(const color of distinct(ordered)) {
-      const parts=fit(target,lookup(kind,[color]),y,across)
+      const parts=fit(target,lookup(kind,[color]),y,across,remaining,undefined,support)
       if(parts) return parts
     }
-    return extended?fit(target,lookup(kind,ordered),y,across):null
+    return extended?fit(target,lookup(kind,ordered),y,across,remaining,undefined,support):null
   }
-  function slab(target,y,ordered,foundation=false) {
+  function slab(target,y,ordered,foundation=false,support) {
     const plates=p=>p.plate
     const bricks=p=>p.block&&p.h===3&&p.d>=2
     const choices=foundation?[plates,bricks]:[plates]
@@ -108,7 +109,7 @@ function draft(entries,palette,bounds,limit,foundation=[],extended=false) {
       if(pools.length>1) pools.push(lookup(kind,ordered))
       for(const pool of pools) for(const across of [true,false]) {
         const trial=new Map(remaining)
-        const bottom=fit(target,pool,y,across,trial)
+        const bottom=fit(target,pool,y,across,trial,undefined,support)
         if(!bottom) continue
         if(bottom.length===1) {
           remaining=trial
@@ -118,7 +119,7 @@ function draft(entries,palette,bounds,limit,foundation=[],extended=false) {
         if(extended) ties.push(lookup(plates,ordered))
         for(const tie of ties) {
           const crossed=new Map(trial)
-          const top=fit(target,tie,y+thickness,!across,crossed)
+          const top=fit(target,tie,y+thickness,!across,crossed,bottom)
           if(!top||!bonded(bottom,top)) continue
           remaining=crossed
           return {parts:[...bottom,...top],top:y+thickness+1}
@@ -181,7 +182,7 @@ function draft(entries,palette,bounds,limit,foundation=[],extended=false) {
     }
     return result
   }
-  return {take,place,step,slab,stack,layer,ridge,output,availableFloor,transaction,partCount}
+  return {take,place,step,slab,stack,layer,ridge,output,availableFloor,transaction,partCount,quantity:part=>remaining.get(part.key)??0}
 }
 
 function structureBounds(options,{w,d}) {
@@ -504,10 +505,85 @@ const rules={
   workshop:[5,6,12,8,[15,12,9]], monument:[2,2,6,4,[0]]
 }
 
-function modularStockPlan(entries,options,palette,size,family) {
+function furnishStockFloor(a,box,y,module,wells,type,floor,palette) {
+  const wood=distinct(['brown','mediumNougat','darkTan','tan',palette.wall,palette.roof,'white','gray'])
+  const fabric=distinct(['brightBlue','sandGreen','darkRed','white',...wood])
+  const trim=distinct([palette.roof,palette.base,...wood])
+  const occupied=new Set()
+  const middle=box.x+Math.floor(box.w/2)-1
+  for(let pz=box.z+1;pz<box.z+box.d-1;pz++) for(let px=box.x+1;px<box.x+box.w-1;px++) {
+    // Keep a two-stud route from the entrance through every furnished floor.
+    if(px>=middle&&px<middle+2||wells.some(well=>px>=well.x-1&&px<well.x+3&&pz>=well.z-1&&pz<well.z+7)) occupied.add(cell(px,pz))
+  }
+  const residential=['home','apartment','hotel'].includes(type)
+  const labels=buildingType(type)?.stock??({book:['Книжный стеллаж','Стол для чтения'],
+    flowers:['Стол для букетов','Стеллаж с горшками'],bakery:['Прилавок','Стол для выпечки'],
+    cafe:['Барная стойка','Сервировочный стол']}[type]??['Рабочий стол','Шкаф для хранения'])
+  const program=residential?(floor===0?[
+    ['Кухонная стойка','counter',4,1],['Обеденный стол','table',3,2],['Диван','sofa',4,2],
+    ['Книжный стеллаж','shelf',3,1],['Стул','chair',2,2]]:[
+    ['Кровать','bed',2,4],['Письменный стол','table',3,2],['Шкаф','cabinet',3,1],
+    ['Книжный стеллаж','shelf',3,1],['Кресло','chair',2,2],['Прикроватная тумба','counter',2,1]]):[
+    [labels[0],['book','library'].includes(type)?'shelf':'counter',4,1],
+    [labels[1],'table',3,2],['Шкаф для хранения','cabinet',3,1],['Место для посетителей','sofa',4,2],
+    ['Стеллаж','shelf',3,1],['Стул','chair',2,2]]
+  function assemble(kind,px,pz,w,d) {
+    const surface=rect(px,pz,w,d)
+    const base=a.stack(surface,y,3,wood)
+    if(!base) return
+    const parts=[...base]
+    const layer=(target,level,ordered,tiles=false)=>a.layer(target,p=>tiles?p.tile:p.plate,ordered,level,true)
+    if(kind==='shelf') {
+      for(let level=y+3;level<=y+11;level+=4) {
+        const supports=new Set([[px,pz],[px+w-1,pz]].map(([x,z])=>cell(x,z)))
+        const shelf=level===y+3?layer(surface,level,wood):a.layer(surface,p=>p.plate,wood,level,true,supports)
+        if(!shelf) return
+        parts.push(...shelf)
+        if(level===y+11) break
+        const sides=a.stack([[px,pz],[px+w-1,pz]],level+1,3,wood)
+        if(!sides) return
+        parts.push(...sides)
+      }
+    } else if(kind==='sofa'||kind==='chair') {
+      const back=a.stack(rect(px,pz+d-1,w,1),y+3,3,fabric)
+      const cushion=layer(rect(px,pz,w,d-1),y+3,fabric,true)??layer(rect(px,pz,w,d-1),y+3,fabric)
+      if(!back||!cushion) return
+      parts.push(...back,...cushion)
+    } else if(kind==='bed') {
+      const mattress=layer(surface,y+3,fabric)
+      if(!mattress) return
+      parts.push(...mattress)
+      const pillow=layer(rect(px,pz+d-1,w,1),y+4,['white',...fabric],true)
+      if(pillow) parts.push(...pillow)
+    } else {
+      const height=kind==='cabinet'?6:0
+      const upper=height?a.stack(surface,y+3,height,wood):[]
+      if(!upper) return
+      const top=layer(surface,y+3+height,trim,true)??layer(surface,y+3+height,trim)
+      if(!top) return
+      parts.push(...upper,...top)
+    }
+    return parts
+  }
+  for(const [name,kind,w,d] of program) {
+    let placed=false
+    for(let pz=box.z+box.d-d-1;pz>box.z&&!placed;pz--) for(let px=box.x+1;px<box.x+box.w-w;px++) {
+      const target=rect(px,pz,w,d)
+      if(target.some(([x,z])=>occupied.has(cell(x,z)))) continue
+      const parts=a.transaction(()=>assemble(kind,px,pz,w,d))
+      if(!parts) continue
+      a.step('Соберите мебель · '+name,'interior',parts,{module,object:name})
+      for(const [x,z] of target) occupied.add(cell(x,z))
+      placed=true
+      break
+    }
+  }
+}
+
+function modularStockPlan(entries,options,palette,size,family,phase=0) {
   const bounds=structureBounds(options,size)
   const {x0:x,z0:z,x1,z1}=bounds
-  const {w,d}=size
+  const {w,d,floors=2}=size
   const a=draft(entries,palette,bounds,options.partLimit,[],true)
   const body=[palette.wall,palette.base,palette.roof]
   const trim=[palette.roof,palette.base,palette.wall]
@@ -517,8 +593,10 @@ function modularStockPlan(entries,options,palette,size,family) {
   if(!pad) return
   a.step('Перевяжите основание дома и тротуара','site',pad.parts)
   const lower={x,z:z+3,w,d:d-3}
-  const upper=family==='terraces'?{x:x+3,z:z+5,w:w-3,d:d-5}:
-    family==='arcade'?{x,z:z+5,w,d:d-5}:{x:x+1,z:z+3,w:w-2,d:d-3}
+  const setback=5-phase%2,side=Number(phase>=2)
+  const upper=family==='terraces'?{x:x+phase,z:z+5,w:w-3,d:d-5}:
+    family==='arcade'?{x:x+side,z:z+setback,w:w-side,d:d-setback}:
+      {x:x+phase%3,z:z+3+Number(phase===3),w:w-2,d:d-3-Number(phase===3)}
   const height=18
   function plantPot(px,py,pz) {
     return a.transaction(()=>{
@@ -530,6 +608,12 @@ function modularStockPlan(entries,options,palette,size,family) {
   }
   function shell(box,y,module,ground=false) {
     const {x,z,w,d}=box,back=z+d-1
+    // Give each storey a limited palette from the stock still available. Using
+    // one palette for the entire house strands most bricks in mixed collections.
+    const volumes=new Map()
+    for(const p of entries) if((p.block||p.plate)&&p.d===1&&!isTransparent(p.color)) volumes.set(p.color,(volumes.get(p.color)??0)+a.quantity(p)*p.area*p.h/3)
+    const body=[...volumes].sort(([ca,va],[cb,vb])=>vb-va+Number(cb===palette.wall)*20-Number(ca===palette.wall)*20)
+      .slice(0,3).map(([color])=>color)
     const cells=[...rect(x,z,w,1),...rect(x,back,w,1),...rect(x,z+1,1,d-2),...rect(x+w-1,z+1,1,d-2)]
     const openings=[]
     if(ground) {
@@ -571,18 +655,6 @@ function modularStockPlan(entries,options,palette,size,family) {
     a.step('Перевяжите фасад карнизом','wall',lintel,{module})
     return true
   }
-  function layFurniture(box,y,module,well) {
-    const names=buildingType(options.type)?.stock??(options.type==='book'?['Стеллаж для книг','Стол читателя']:
-      ['bakery','cafe'].includes(options.type)?['Прилавок','Станция обслуживания']:['Скамья у окна','Стол'])
-    for(const [i,px] of [box.x+1,box.x+box.w-3].entries()) {
-      const pz=box.z+box.d-3
-      if(well&&px+2>well.x&&px<well.x+2&&pz>=well.z-1&&pz<well.z+7) continue
-      const legs=a.stack(rect(px,pz,2,1),y,3,body)
-      if(!legs) continue
-      const cap=a.take(p=>p.tile&&p.w===2&&p.d===1,trim)
-      a.step('Соберите мебель · '+names[i],'interior',[...legs,...(cap?[a.place(cap,px,y+3,pz)]:[])],{module,object:names[i]})
-    }
-  }
   const street=[]
   for(let pz=z;pz<z+3;pz++) for(let px=x;px<x1;) {
     // Keep the back edge of the paving clear for furniture and facade details.
@@ -597,58 +669,65 @@ function modularStockPlan(entries,options,palette,size,family) {
   if(!shell(lower,pad.top,'ground',true)) return
   const shopfront=[...(plantPot(x+2,pad.top,z+2)??[]),...(plantPot(x1-3,pad.top,z+2)??[])]
   a.step('Поставьте цветочные вазоны на тротуаре','site',shopfront)
-  const floorY=pad.top+height+1
-  const floorCells=rect(lower.x,lower.z,lower.w,lower.d)
-  const stair=upper.w>=13&&upper.d>=10?a.transaction(()=>{
-    const sx=upper.x+1,sz=upper.z+1
-    const treads=[]
-    for(let i=0;i<6;i++) {
-      const tread=a.stack(rect(sx,sz+i,2,1),pad.top,(i+1)*3,body)
-      if(!tread) return
-      treads.push(...tread)
+  const floorBases=[0],rooms=[{box:lower,y:pad.top,module:'ground',wells:[]}]
+  let deck,stair
+  for(let floor=1;floor<floors;floor++) {
+    const previous=rooms.at(-1),floorY=previous.y+height+1
+    const module=floor===1?'upper':'upper-'+floor
+    const floorCells=rect(previous.box.x,previous.box.z,previous.box.w,previous.box.d)
+    stair=upper.w>=13&&upper.d>=10?a.transaction(()=>{
+      const sx=floor%2?upper.x+1:upper.x+upper.w-3,sz=upper.z+1
+      const treads=[]
+      for(let i=0;i<6;i++) {
+        const tread=a.stack(rect(sx,sz+i,2,1),previous.y,(i+1)*3,body)
+        if(!tread) return
+        treads.push(...tread)
+      }
+      const remaining=floorCells.filter(([px,pz])=>px<sx||px>=sx+2||pz<sz||pz>=sz+6)
+      const floorDeck=a.slab(remaining,floorY,structure)
+      return floorDeck&&{x:sx,z:sz,deck:floorDeck,treads}
+    }):null
+    if(stair) a.step('Соберите лестницу к съёмному этажу','stair',stair.treads,{module:previous.module})
+    if(stair) previous.wells.push(stair)
+    deck=stair?.deck??a.slab(floorCells,floorY,structure,true)
+    if(!deck) return
+    a.step('Свяжите перекрытие и площадку террасы','floor',deck.parts,{module})
+    if(!shell(upper,deck.top,module)) return
+    floorBases.push(floorY)
+    rooms.push({box:upper,y:deck.top,module,wells:stair?[stair]:[]})
+    if(floor===1&&upper.z>lower.z) {
+      const terrace=[]
+      for(const start of [lower.x+1,lower.x+Math.floor(lower.w/2)+1]) {
+        const fence=a.take(p=>p.fence&&p.w<=Math.floor(lower.w/2)-2,trim)
+        if(fence) terrace.push(a.place(fence,start,deck.top,lower.z))
+      }
+      if(!terrace.length) {
+        const rail=a.stack(rect(lower.x+1,lower.z,lower.w-2,1),deck.top,3,trim)
+        if(rail) terrace.push(...rail)
+      }
+      a.step('Оградите террасу над входом','wall',terrace,{module})
+      const terracePots=[...(plantPot(upper.x,deck.top,upper.z-1)??[]),
+        ...(plantPot(upper.x+upper.w-1,deck.top,upper.z-1)??[])]
+      a.step('Озелените террасу','interior',terracePots,{module,object:'Вазоны на террасе'})
     }
-    const remaining=floorCells.filter(([px,pz])=>px<sx||px>=sx+2||pz<sz||pz>=sz+6)
-    const floor=a.slab(remaining,floorY,structure)
-    return floor&&{x:sx,z:sz,deck:floor,treads}
-  }):null
-  if(stair) a.step('Соберите лестницу к съёмному этажу','stair',stair.treads)
-  layFurniture(lower,pad.top,'ground',stair)
-  const deck=stair?.deck??a.slab(floorCells,floorY,structure,true)
-  if(!deck) return
-  a.step('Свяжите перекрытие и площадку террасы','floor',deck.parts,{module:'upper'})
-  if(!shell(upper,deck.top,'upper')) return
-  layFurniture(upper,deck.top,'upper',stair)
-  if(upper.z>lower.z) {
-    const terrace=[]
-    for(const start of [lower.x+1,lower.x+Math.floor(lower.w/2)+1]) {
-      const fence=a.take(p=>p.fence&&p.w<=Math.floor(lower.w/2)-2,trim)
-      if(fence) terrace.push(a.place(fence,start,deck.top,lower.z))
-    }
-    if(!terrace.length) {
-      const rail=a.stack(rect(lower.x+1,lower.z,lower.w-2,1),deck.top,3,trim)
-      if(rail) terrace.push(...rail)
-    }
-    a.step('Оградите террасу над входом','wall',terrace,{module:'upper'})
-    const terracePots=[...(plantPot(upper.x,deck.top,upper.z-1)??[]),
-      ...(plantPot(upper.x+upper.w-1,deck.top,upper.z-1)??[])]
-    a.step('Озелените террасу','interior',terracePots,{module:'upper',object:'Вазоны на террасе'})
   }
-  const roofY=deck.top+height+1
-  const roofCells=rect(upper.x,upper.z,upper.w,upper.d)
-  const roof=a.slab(roofCells,roofY,trim,true)
+  const top=rooms.at(-1),roofY=top.y+height+1
+  const roofBox=top.box
+  const roofCells=rect(roofBox.x,roofBox.z,roofBox.w,roofBox.d)
+  const roof=a.slab(roofCells,roofY,structure,true)
   if(!roof) return
   a.step('Перевяжите съёмную кровлю','roof',roof.parts,{module:'roof'})
   const cornice=[]
-  for(let px=upper.x;px<upper.x+upper.w;) {
-    const tile=a.take(p=>p.tile&&p.d===1&&p.w<=Math.min(4,upper.x+upper.w-px),trim)
+  for(let px=roofBox.x;px<roofBox.x+roofBox.w;) {
+    const tile=a.take(p=>p.tile&&p.d===1&&p.w<=Math.min(4,roofBox.x+roofBox.w-px),trim)
     if(!tile) break
-    cornice.push(a.place(tile,px,roof.top,upper.z))
+    cornice.push(a.place(tile,px,roof.top,roofBox.z))
     px+=tile.w
   }
   a.step('Соберите карниз и отделку крыши','roof',cornice,{module:'roof'})
-  if(upper.d>=5&&upper.w>=10) {
+  if(roofBox.d>=5&&roofBox.w>=10) {
     const skylight=a.transaction(()=>{
-      const px=upper.x+Math.floor((upper.w-4)/2),pz=upper.z+2
+      const px=roofBox.x+Math.floor((roofBox.w-4)/2),pz=roofBox.z+2
       const tallWindow=a.take(p=>p.window&&p.w===4&&p.h<=9,trim)
       if(!tallWindow) return
       const shape=rect(px,pz+1,4,2)
@@ -661,6 +740,7 @@ function modularStockPlan(entries,options,palette,size,family) {
     })
     if(skylight) a.step('Соберите световой фонарь на крыше','roof',skylight,{module:'roof'})
   }
+  for(const [floor,room] of rooms.entries()) furnishStockFloor(a,room.box,room.y,room.module,room.wells,options.type,floor,palette)
   function addSideGarden() {
     if(pad.top!==2) return 0
     for(const width of [12,10,8,6]) {
@@ -692,7 +772,8 @@ function modularStockPlan(entries,options,palette,size,family) {
         const px=x1+1,pz=z+d-4
         const supports=a.stack([[px,pz],[px+3,pz],[px,pz+2],[px+3,pz+2]],pad.top,6,trim)
         if(!supports) return
-        const cover=a.slab(rect(px,pz,4,3),pad.top+6,trim)
+        const support=new Set([[px,pz],[px+3,pz],[px,pz+2],[px+3,pz+2]].map(([x,z])=>cell(x,z)))
+        const cover=a.slab(rect(px,pz,4,3),pad.top+6,structure,false,support)
         if(!cover) return
         return [...supports,...cover.parts]
       })
@@ -706,9 +787,11 @@ function modularStockPlan(entries,options,palette,size,family) {
     return options.partLimit&&a.partCount()>options.partLimit?0:width
   },true)
   const shape=family==='terraces'?'Модульный дом с террасой':family==='arcade'?'Городской дом с витринами':
-    family==='workshop'?'Двухэтажная мастерская':'Дом с верхней галереей'
-  const plan=a.output(family,'terrace',roofY,'жилой этаж/'+family+'/'+w+'/'+d+'/'+garden,shape+(garden?' и двором':''))
-  return plan&&{...plan,bounds:{...bounds,x1:x1+garden},floorY,floors:2,stair:Boolean(stair)}
+    family==='workshop'?(options.type==='workshop'?'Мастерская с жилыми этажами':'Дом с жилыми этажами'):'Дом с верхней галереей'
+  const plan=a.output(family,'terrace',roofY,'жилой этаж/'+family+'/'+w+'/'+d+'/'+floors+'/'+garden+'/'+phase,shape+(garden?' и двором':''))
+  return plan&&{...plan,bounds:{...bounds,x1:x1+garden},floorY:floorBases[1],floorBases,floors,
+    facades:rooms.map(room=>room.box.z),floorArea:rooms.reduce((area,room)=>area+(room.box.w-2)*(room.box.d-2),0),
+    stair:rooms.some(room=>room.wells.length)}
 }
 
 function courtyardStockPlan(entries,options,palette,size) {
@@ -770,6 +853,8 @@ export function stockPlanner(options,stock,reference) {
   const palettes=paletteChoices(entries,options.style,reference)
   const bounds=dimensionsFor(entries,options)
   const area=entries.reduce((total,p)=>total+(p.plate||p.block&&p.h===3?p.count*p.area:0),0)
+  const wallArea=entries.reduce((total,p)=>total+((p.block||p.plate)&&p.d===1?p.count*p.area*p.h/3:0),0)
+  const plateArea=entries.reduce((total,p)=>total+(p.plate?p.count*p.area:0),0)
   const foundations=new Map()
   function padFor(size,palette) {
     const key=[size.w,size.d,palette.base,palette.wall,palette.roof].join('/')
@@ -804,14 +889,20 @@ export function stockPlanner(options,stock,reference) {
   }
   function* modular(family,seed) {
     if(area<630) return
-    const sizes=[[28,20],[24,18],[22,16],[20,16],[18,14],[18,12],[16,12],[16,10],[14,11],[14,10],[12,10]]
-    const choices=palettes.ordinary.slice(0,6)
+    const sizes=[[40,32],[36,28],[32,24],[28,20],[24,18],[22,16],[20,16],[18,14],[18,12],[16,12],[16,10],[14,11],[14,10],[12,10]]
+    const choices=palettes.ordinary.slice(0,3)
     const start=seed%Math.min(3,choices.length)
-    for(const [w,d] of sizes) {
-      if(w>options.width||d>options.depth||w*d*3>area*1.65) continue
-      for(const palette of [...choices.slice(start),...choices.slice(0,start)]) {
-        const plan=modularStockPlan(entries,options,palette,{w,d},family)
-        if(plan) {yield plan; break}
+    for(let floors=options.floors;floors>=1;floors--) {
+      const feasible=sizes.filter(([w,d])=>w<=options.width&&d<=options.depth&&w*d*(floors+1)<=area&&
+        w*d*(floors+1)*1.5<=plateArea&&(w+d-7)*12*floors<=wallArea*1.15)
+      // Bound the search per storey count, leaving a compact fallback in the
+      // sample instead of spending the entire budget on oversized failures.
+      const sampled=[...new Set([...feasible.slice(0,5),...feasible.slice(-1)])]
+      for(const [w,d] of sampled) {
+        for(const palette of [...choices.slice(start),...choices.slice(0,start)]) {
+          const plan=modularStockPlan(entries,options,palette,{w,d,floors},family,seed%4)
+          if(plan) yield plan
+        }
       }
     }
   }

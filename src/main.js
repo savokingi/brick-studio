@@ -3,7 +3,7 @@ import { references as referenceCatalog, profiles, referenceByNumber } from './a
 import { compositionNames, facadeNames, referenceRecipe, roofNames } from './reference-architecture.js'
 import { referenceLayout } from './reference-layouts.js'
 import { build, colors, editInteriorLayout, editVariant, generationRequest, inventory, newArchitecturalModel, newOwnedModel, normalize,
-  resolveGenerationOptions, styles, types } from './generator.js'
+  resolveGenerationOptions, stockModelQuality, styles, types } from './generator.js'
 import {buildingTypes} from './building-types.js'
 import { createViewer } from './viewer.js'
 import { catalog, inventoryColor } from './catalog.js'
@@ -13,7 +13,7 @@ import './studio-layout.css'
 import './design-system.css'
 import { mountStudioBrand } from './studio-brand.js'
 import {download,exportLDraw,exportInventory} from './export.js'
-import {compareStock,lookupSet,ownedStock,parseOwnedInventory,parseSetLink,tuneToStock} from './collection.js'
+import {compareStock,lookupSet,ownedStock,parseOwnedInventory,parseSetLink,stockSignature,tuneToStock} from './collection.js'
 import {modelSnapshot,readProject,splitInstructions,statusNames} from './projects.js'
 import {openSiteEditor} from './site-editor.js'
 import {validateSitePlan} from './site-plan.js'
@@ -432,7 +432,7 @@ function rememberVariant(key,variant) {
     item={version:variant.version,signature:variant.signature,silhouette:variant.silhouette,
       stockOnly:variant.stockOnly,design:{palette:variant.design.palette,blueprint:{key,fingerprint,layout,outline,phase,band}}}
   } else if(variant.stockOnly) item={version:variant.version,signature:variant.signature,stockOnly:true,
-    stockFamily:variant.stockFamily,stockOutline:variant.stockOutline}
+    stockFamily:variant.stockFamily,stockOutline:variant.stockOutline,stockQuality:variant.stockQuality,stockRequest:variant.stockRequest}
   histories[key]=[...(histories[key]??[]),item].slice(-160)
   save('brick-history-v1',histories)
 }
@@ -721,8 +721,11 @@ function generate(options,intent='generate') {
     openModel(next.ownedFootprint?next:{...next,options:settings})
     if(variant.stockOnly) $('status').hidden=true
     if(next.ownedFootprint) {
-      feedback.textContent=next.stockRepeated?'Другой подходящий силуэт пока не найден. Все детали этой модели есть в коллекции.'
-        :next.ownedFootprint.join(' × ')+' пинов. Все детали есть в коллекции.'
+      const total=[...ownedStock(owned).values()].reduce((sum,count)=>sum+count,0)
+      const count=value=>value.toLocaleString('ru-RU')
+      feedback.textContent=(next.stockRepeated?'Сохранили более вместительный подходящий вариант. ':'')+
+        next.ownedFootprint.join(' × ')+' пинов · этажей: '+next.houses[0].floors+' · '+count(next.parts.length)+' из '+count(total)+
+        ' деталей коллекции. Все детали есть; размер ограничен доступными формами и цветами.'
       feedback.hidden=false
     }
   } catch (error) {
@@ -757,20 +760,30 @@ function stockSummary(candidate) {
 function generateCandidate(request,history=[],intent='generate') {
   const automatic=['width','depth','mode','type','floors','direction'].some(name=>request[name]==='auto')
   const former=model?.variant.request
-  const previous=intent==='variation'&&former&&historyKey(former)===historyKey(request)?model.options:undefined
-  const options=resolveGenerationOptions(request,crypto.getRandomValues(new Uint32Array(1))[0],previous)
-  const withRequest=candidate=>automatic?{...candidate,variant:{...candidate.variant,request}}:candidate
   const stock=usesCollection()?ownedStock(owned):null
+  const stockKey=stock?stockSignature(stock):undefined
+  const sameRequest=former&&JSON.stringify(generationRequest(former))===JSON.stringify(generationRequest(request))
+  const sameStock=!stock||model?.variant.stockSignature===stockKey
+  const previous=intent==='variation'&&sameRequest&&sameStock?model.options:undefined
+  const options=resolveGenerationOptions(request,crypto.getRandomValues(new Uint32Array(1))[0],previous,stock)
+  const withRequest=candidate=>automatic||stock?{...candidate,variant:{...candidate.variant,request,...(stock?{stockSignature:stockKey}:{})}}:candidate
   if(stock&&!stock.size) throw Error('Добавьте наборы или CSV с деталями в библиотеку.')
   const shared=Object.values(histories).flat().filter(variant=>variant.version===9)
   const architecturalHistory=[...new Map([...shared,...history].map(variant=>[variant.signature,variant])).values()]
   const priority=$('stock-priority').value
   if(stock&&priority!=='size') {
-    try {return withRequest(newArchitecturalModel(options,architecturalHistory,{intent,current:model?.variant,stock}))}
-    catch {
-      try {return withRequest(newOwnedModel(options,stock,history,undefined,intent))}
-      catch(error) {if(priority==='strict') throw error}
+    let best,failure
+    try {best=newArchitecturalModel(options,architecturalHistory,{intent,current:model?.variant,stock})}
+    catch(error) {failure=error}
+    try {
+      const current=model?.variant.stockOnly&&sameRequest&&sameStock
+        ?[model.variant]:[]
+      const fitted=newOwnedModel(options,stock,[...history,...current],undefined,intent)
+      if(!best||stockModelQuality(fitted,options)>stockModelQuality(best,options)) best=fitted
     }
+    catch(error) {failure=error}
+    if(best) return withRequest(best)
+    if(priority==='strict') throw failure
   }
   let best, least=Infinity
   for(let attempt=0;attempt<(stock?10:1);attempt++) {
