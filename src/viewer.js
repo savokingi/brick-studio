@@ -3,31 +3,95 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { catalog, colors, isTransparent } from './catalog.js'
 
-const cache=new Map(), materials=new Map()
+let cache=new Map()
+const materials=new Map()
 const fixedColors=new Map(Object.entries(colors).map(([key,[,,code]])=>[code,key]))
-let assetsPromise
-export function loadParts() {
-  const version='baseplates-v1'
-  if(!assetsPromise) assetsPromise=Promise.all([
-    fetch(import.meta.env.BASE_URL+'parts.json?v='+version).then(r=>{if(!r.ok)throw new Error('Каталог недоступен');return r.json()}),
-    fetch(import.meta.env.BASE_URL+'parts.bin?v='+version).then(r=>{if(!r.ok)throw new Error('Геометрия недоступна');return r.arrayBuffer()})
-  ]).then(([manifest,buffer])=>{
-    for(const [id,meta] of Object.entries(manifest)) {
-      const geometry=new THREE.BufferGeometry()
-      geometry.setAttribute('position',new THREE.BufferAttribute(new Float32Array(buffer,meta.offset,meta.count*3),3))
-      geometry.setAttribute('normal',new THREE.BufferAttribute(new Float32Array(buffer,meta.offset+meta.count*12,meta.count*3),3))
-      const spec=catalog[id]
-      if(spec?.insertRotation) geometry.rotateY(spec.insertRotation*Math.PI/180)
-      geometry.translate(spec?.originX??0,spec?.originY??0,spec?.originZ??0)
-      geometry.computeBoundingSphere()
-      if(meta.groups) {
-        geometry.userData.faceColors=meta.groups.map(g=>g.color)
-        meta.groups.forEach(({start,count},i)=>geometry.addGroup(start,count,i))
-      }
-      cache.set(id,geometry)
+let assetsPromise,latestProgress
+const progressListeners=new Set()
+
+function reportProgress(stage,loaded,total) {
+  latestProgress={stage,loaded,total}
+  for(const listener of progressListeners) listener(latestProgress)
+}
+
+async function downloadParts(response,total) {
+  if(!response.ok) throw new Error('Геометрия недоступна')
+  if(!response.body) {
+    const buffer=await response.arrayBuffer()
+    if(buffer.byteLength!==total) throw new Error('Неверный размер геометрии')
+    reportProgress('download',total,total)
+    return buffer
+  }
+  const reader=response.body.getReader()
+  const bytes=new Uint8Array(total)
+  let loaded=0
+  try {
+    while(true) {
+      const {done,value}=await reader.read()
+      if(done) break
+      bytes.set(value,loaded)
+      loaded+=value.byteLength
+      reportProgress('download',loaded,total)
     }
+  }
+  catch(error) {
+    await reader.cancel().catch(()=>{})
+    throw error
+  }
+  finally {
+    reader.releaseLock()
+  }
+  if(loaded!==total) throw new Error('Неверный размер геометрии')
+  return bytes.buffer
+}
+
+async function readParts() {
+  const base=import.meta.env.BASE_URL,version='?v=baseplates-v1'
+  const response=await fetch(base+'parts.json'+version)
+  if(!response.ok) throw new Error('Каталог недоступен')
+  const entries=Object.entries(await response.json())
+  const totalBytes=entries.reduce((end,[,meta])=>Math.max(end,meta.offset+meta.count*24),0)
+  reportProgress('download',0,totalBytes)
+  const buffer=await downloadParts(await fetch(base+'parts.bin'+version),totalBytes)
+
+  const geometries=new Map()
+  reportProgress('parse',0,entries.length)
+  await new Promise(resolve=>setTimeout(resolve,0))
+  let start=performance.now()
+  for(const [id,meta] of entries) {
+    const geometry=new THREE.BufferGeometry()
+    geometry.setAttribute('position',new THREE.BufferAttribute(new Float32Array(buffer,meta.offset,meta.count*3),3))
+    geometry.setAttribute('normal',new THREE.BufferAttribute(new Float32Array(buffer,meta.offset+meta.count*12,meta.count*3),3))
+    const spec=catalog[id]
+    if(spec?.insertRotation) geometry.rotateY(spec.insertRotation*Math.PI/180)
+    geometry.translate(spec?.originX??0,spec?.originY??0,spec?.originZ??0)
+    geometry.computeBoundingSphere()
+    if(meta.groups) {
+      geometry.userData.faceColors=meta.groups.map(g=>g.color)
+      meta.groups.forEach(({start,count},i)=>geometry.addGroup(start,count,i))
+    }
+    geometries.set(id,geometry)
+    if(performance.now()-start>=8) {
+      reportProgress('parse',geometries.size,entries.length)
+      await new Promise(resolve=>setTimeout(resolve,0))
+      start=performance.now()
+    }
+  }
+  cache=geometries
+  reportProgress('ready',entries.length,entries.length)
+}
+
+export function loadParts(onProgress) {
+  assetsPromise??=readParts().catch(error=>{
+    assetsPromise=undefined
+    latestProgress=undefined
+    throw error
   })
-  return assetsPromise
+  if(!onProgress) return assetsPromise
+  if(latestProgress) onProgress(latestProgress)
+  const listener=progress=>onProgress(progress)
+  progressListeners.add(listener)
+  return assetsPromise.finally(()=>progressListeners.delete(listener))
 }
 function material(color,ghost=false) {
   const key=color+ghost
@@ -43,7 +107,7 @@ function material(color,ghost=false) {
   return materials.get(key)
 }
 
-export function createViewer(element,onError,onPick) {
+export function createViewer(element,onError,onPick,{onProgress}={}) {
   let renderer
   try {renderer=new THREE.WebGLRenderer({antialias:true,alpha:true,preserveDrawingBuffer:true})}
   catch {
@@ -192,7 +256,10 @@ export function createViewer(element,onError,onPick) {
     render()
   }
   new ResizeObserver(resize).observe(element)
-  const readyPromise=loadParts().then(()=>{ready=true;if(model)populate()}).catch(error=>{onError('Не удалось загрузить детали. Обновите страницу.');throw error})
+  const readyPromise=loadParts(onProgress).then(()=>{ready=true;if(model)populate()}).catch(error=>{
+    onError('Не удалось загрузить детали. Обновите страницу.')
+    throw error
+  })
   function populate() {
     scene.remove(group)
     for(const mesh of group.children) mesh.dispose()
@@ -290,4 +357,51 @@ export function createViewer(element,onError,onPick) {
     render()
   }
   return {show,reset,zoom,setGrid,capture,highlight,ready:readyPromise}
+}
+
+export function createDeferredViewer(element,onError,onPick,options) {
+  let viewer,pendingModel,pendingReset,pendingGrid,pendingHighlight
+  const pendingZoom=[]
+
+  function activate() {
+    if(viewer) return viewer.ready
+    viewer=createViewer(element,onError,onPick,options)
+    if(pendingModel) viewer.show(...pendingModel)
+    if(pendingReset) viewer.reset(...pendingReset)
+    if(pendingGrid) viewer.setGrid(...pendingGrid)
+    if(pendingHighlight) viewer.highlight(...pendingHighlight)
+    for(const factor of pendingZoom) viewer.zoom(factor)
+    pendingModel=pendingReset=pendingGrid=pendingHighlight=undefined
+    pendingZoom.length=0
+    return viewer.ready
+  }
+
+  return {
+    activate,
+    get ready() {return activate()},
+    show(...args) {
+      if(viewer) viewer.show(...args)
+      else {
+        pendingModel=args
+        pendingHighlight=undefined
+      }
+    },
+    reset(...args) {
+      if(viewer) viewer.reset(...args)
+      else pendingReset=args
+    },
+    setGrid(...args) {
+      if(viewer) viewer.setGrid(...args)
+      else pendingGrid=args
+    },
+    highlight(...args) {
+      if(viewer) viewer.highlight(...args)
+      else pendingHighlight=args
+    },
+    zoom(factor) {
+      if(viewer) viewer.zoom(factor)
+      else pendingZoom.push(factor)
+    },
+    capture(...args) {return viewer?.capture(...args)??''}
+  }
 }

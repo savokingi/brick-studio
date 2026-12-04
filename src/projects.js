@@ -33,14 +33,14 @@ export function splitInstructions(steps,partCount,limit=16,parts) {
 export function modelSnapshot(model,name,project={}) {
   return {
     id:project.id??globalThis.crypto.randomUUID(),name,options:model.options,variant:model.variant,
-    status:project.status??'draft',nextPart:project.nextPart??0,locks:project.locks??{},
+    status:project.status??'draft',nextPart:project.nextPart??0,lastViewedPart:project.lastViewedPart??project.nextPart??0,locks:project.locks??{},
     district:project.district,thumbnail:project.thumbnail,partCount:model.parts?.length??project.partCount,updated:Date.now()
   }
 }
 
 export function readProject(text) {
   const data=JSON.parse(text)
-  const {name,options,variant,status,nextPart,locks,district}=data.project??{}
+  const {name,options,variant,status,nextPart,lastViewedPart,locks,district}=data.project??{}
   if(data.format!=='kirpichik-project-v1'||typeof name!=='string'||!options||!variant
     ||!Number.isFinite(variant.seed)||typeof variant.design!=='object'||!variant.design
     ||(variant.version!==undefined&&![1,2,3,4,5,6,7,8,9].includes(variant.version))) {
@@ -50,6 +50,7 @@ export function readProject(text) {
     name:name.trim().slice(0,80)||'Импортированный проект',options,variant,
     status:Object.hasOwn(statusNames,status)?status:'draft',
     nextPart:Number.isInteger(nextPart)&&nextPart>=0?nextPart:0,
+    lastViewedPart:Number.isInteger(lastViewedPart)&&lastViewedPart>=0?lastViewedPart:Number.isInteger(nextPart)&&nextPart>=0?nextPart:0,
     locks:Object.fromEntries(Object.entries(locks??{}).filter(([key,value])=>/^house-\d+\/(all|roof|facade|interior|site)$/.test(key)&&value===true)),
     district:typeof district==='string'?district.slice(0,80):undefined
   }

@@ -107,9 +107,12 @@ test('custom zones place houses and road exactly at the chosen coordinates',()=>
 test('short instructions preserve piece order and projects preserve progress',()=>{
   const steps=splitInstructions([{title:'Основание',start:0},{title:'Финиш',start:35}],35)
   assert.deepEqual(steps.map(step=>step.start),[0,16,32,35])
-  const p=modelSnapshot({options:{width:24},variant:{version:8,seed:3,design:{}}},'Мой дом',{status:'building',nextPart:16})
+  const p=modelSnapshot({options:{width:24},variant:{version:8,seed:3,design:{}}},'Мой дом',{status:'building',nextPart:16,lastViewedPart:32})
   const saved=readProject(JSON.stringify({format:'kirpichik-project-v1',project:p}))
   assert.equal(saved.nextPart,16)
+  assert.equal(saved.lastViewedPart,32)
   assert.equal(saved.status,'building')
   assert.equal(saved.name,'Мой дом')
+  delete p.lastViewedPart
+  assert.equal(readProject(JSON.stringify({format:'kirpichik-project-v1',project:p})).lastViewedPart,16)
 })
