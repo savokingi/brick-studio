@@ -1,4 +1,5 @@
-import {newArchitecturalModel} from './generator.js'
+import {catalog,colors} from './catalog.js'
+import {inventory,newArchitecturalModel} from './generator.js'
 import {createViewer,loadParts} from './viewer.js'
 
 export const homeModels = [
@@ -23,10 +24,51 @@ export function createHomeModel(sample) {
   )
 }
 
+export function describeHomeModel(model) {
+  const {parts,steps,options:{width,depth}}=model
+  const items=inventory(parts)
+  return {
+    items, width, depth, partCount:parts.length,
+    shapeCount:new Set(items.map(item=>item.id)).size,
+    colorCount:new Set(items.map(item=>item.color)).size,
+    steps:steps.flatMap((step,index)=>{
+      const end=steps[index+1]?.start??parts.length
+      return end>step.start?[{...step,index,end}]:[]
+    })
+  }
+}
+
 const views = {
   all:{caption:'Перетаскивайте мышью или пальцем, чтобы вращать', settings:{view:'all'}},
   exploded:{caption:'Съёмные модули по этажам', settings:{view:'exploded'}},
   plan:{caption:'Первый этаж, вид сверху', settings:{view:'plan',floor:0}}
+}
+
+const numbers=new Intl.NumberFormat('ru-RU')
+const inventoryLimit=6
+const posterNote='Выберите постройку и откройте её в 3D'
+
+function renderParts(list,items,base) {
+  if(!list) return
+  const rows=items.map(({id,color,label,count})=>{
+    const row=document.createElement('li')
+    row.className='home-part-row'
+    const image=document.createElement('img')
+    image.alt=''
+    image.loading='lazy'
+    image.addEventListener('error',()=>{image.style.visibility='hidden'},{once:true})
+    image.src=base+'part-images/'+id+(catalog[id]?.kind==='baseplate'?'.png':'.webp')
+    const name=document.createElement('span')
+    name.className='home-part-label'
+    const description=document.createElement('small')
+    description.textContent=colors[color][0]+' · '+id
+    name.append(label,description)
+    const quantity=document.createElement('strong')
+    quantity.textContent='× '+numbers.format(count)
+    row.append(image,name,quantity)
+    return row
+  })
+  list.replaceChildren(...rows)
 }
 
 export function mountHomePreview(root,base) {
@@ -41,10 +83,25 @@ export function mountHomePreview(root,base) {
   const play=root.querySelector('.home-play')
   const modelButtons=[...root.querySelectorAll('[data-home-model]')]
   const viewButtons=[...root.querySelectorAll('[data-home-view]')]
+  const panelButtons=[...root.querySelectorAll('[data-home-panel]')]
+  const panels=[...root.querySelectorAll('[data-home-content]')]
+  const inventoryList=root.querySelector('[data-home-inventory]')
+  const inventoryNote=root.querySelector('[data-home-inventory-note]')
+  const total=root.querySelector('[data-home-total]')
+  const shapes=root.querySelector('[data-home-shapes]')
+  const colorCount=root.querySelector('[data-home-colors]')
+  const dimensions=root.querySelector('[data-home-dimensions]')
+  const stepIndex=root.querySelector('[data-home-step-index]')
+  const stepTitle=root.querySelector('[data-home-step-title]')
+  const stepTotal=root.querySelector('[data-home-step-total]')
+  const stepList=root.querySelector('[data-home-step-parts]')
+  const stepPrev=root.querySelector('[data-home-step-prev]')
+  const stepNext=root.querySelector('[data-home-step-next]')
   const models=new Map()
   const motion=window.matchMedia('(prefers-reduced-motion: reduce)')
-  let selected=0, view='all', active=false, available=false, viewer, loading=false, blocked=false
-  let model, stages=[], stage=0, timer
+  let selected=0, view='all', panel='inventory', step=0
+  let active=false, available=false, ready=false, viewer, loading=false, blocked=false
+  let example, stages=[], stage=0, timer
 
   poster.addEventListener('error',()=>{
     if(poster.dataset.fallback==='true') return
@@ -57,14 +114,61 @@ export function mountHomePreview(root,base) {
     const sample=homeModels[selected]
     root.dataset.model=sample.options.type
     root.dataset.scene='poster'
-    poster.dataset.fallback='false'
-    poster.alt='Изображение модели «'+sample.name+'»'
-    poster.src=base+sample.poster
+    openButton.hidden=blocked
+    controls.hidden=true
+    play.hidden=true
+    const source=base+sample.poster
+    if(poster.dataset.source!==source) {
+      poster.dataset.source=source
+      poster.dataset.fallback='false'
+      poster.alt='Изображение модели «'+sample.name+'»'
+      poster.src=source
+    }
+  }
+
+  function updateStep() {
+    const current=example?.steps[step]
+    if(stepIndex) stepIndex.textContent=current?'Шаг '+numbers.format(step+1)+' из '+numbers.format(example.steps.length):''
+    if(stepTitle) stepTitle.textContent=current?.title??''
+    if(stepTotal) stepTotal.textContent=current?numbers.format(current.end-current.start):''
+    if(stepPrev) stepPrev.disabled=step===0
+    if(stepNext) stepNext.disabled=!current||step>=example.steps.length-1
+    renderParts(stepList,current?inventory(example.model.parts.slice(current.start,current.end)):[],base)
+  }
+
+  function updateExample() {
+    try {
+      if(!models.has(selected)) {
+        const model=createHomeModel(homeModels[selected])
+        models.set(selected,{model,...describeHomeModel(model)})
+      }
+      example=models.get(selected)
+    }
+    catch {
+      example=undefined
+      note.textContent='Не удалось построить модель. Попробуйте ещё раз или выберите другую постройку.'
+    }
+    const items=example?.items??[]
+    if(total) total.textContent=example?numbers.format(example.partCount):''
+    if(shapes) shapes.textContent=example?numbers.format(example.shapeCount):''
+    if(colorCount) colorCount.textContent=example?numbers.format(example.colorCount):''
+    if(dimensions) dimensions.textContent=example?numbers.format(example.width)+' × '+numbers.format(example.depth):''
+    if(inventoryNote) inventoryNote.textContent=items.length>inventoryLimit
+      ? 'Показано '+numbers.format(inventoryLimit)+' из '+numbers.format(items.length)+' позиций'
+      : ''
+    renderParts(inventoryList,items.slice(0,inventoryLimit),base)
+    updateStep()
+  }
+
+  function updatePanels() {
+    for(const button of panelButtons) button.setAttribute('aria-pressed',String(button.dataset.homePanel===panel))
+    for(const content of panels) content.hidden=content.dataset.homeContent!==panel
   }
 
   function updateView() {
-    for(const button of viewButtons) button.setAttribute('aria-pressed',String(button.dataset.homeView===view))
-    note.textContent=views[view].caption
+    for(const button of viewButtons) {
+      button.setAttribute('aria-pressed',String(panel==='inventory'&&!stages.length&&button.dataset.homeView===view))
+    }
   }
 
   function stopAssembly() {
@@ -77,9 +181,11 @@ export function mountHomePreview(root,base) {
 
   function nextStage() {
     const {end,section}=stages[stage++]
+    const {model}=example
     viewer.show({...model,parts:model.parts.slice(0,end)},{view:'all'})
     if(stage===stages.length) {
       stopAssembly()
+      updateView()
       note.textContent='Модель собрана'
       return
     }
@@ -94,31 +200,38 @@ export function mountHomePreview(root,base) {
     }
   }
 
-  function renderModel() {
-    if(!viewer||!active||blocked) return
-    stopAssembly()
-    model=undefined
+  function renderModel(resetCamera=true) {
+    if(!ready||!active||blocked||!example) return
     try {
-      if(!models.has(selected)) models.set(selected,createHomeModel(homeModels[selected]))
-      model=models.get(selected)
+      const current=panel==='instructions'?example.steps[step]:undefined
       const moveFocus=document.activeElement===openButton
-      viewer.show(model,views[view].settings)
-      viewer.reset(view)
+      const settings=current?{view:'all',step:current.index}:views[view].settings
+      viewer.show(example.model,settings)
+      if(resetCamera) viewer.reset(settings.view)
       root.dataset.scene='live'
       openButton.hidden=true
       controls.hidden=false
       play.hidden=false
       updateView()
+      note.textContent=current
+        ?'Цветом выделены детали текущего шага'
+        :views[view].caption
       if(moveFocus) viewButtons[0].focus({preventScroll:true})
     }
     catch {
-      models.delete(selected)
-      note.textContent='Не удалось построить 3D-модель. Выберите другую постройку.'
+      showPoster()
+      note.textContent='Не удалось показать постройку в 3D. Попробуйте ещё раз или выберите другую модель.'
     }
   }
 
   async function activate() {
-    if(loading||blocked) return
+    if(!active||loading||blocked) return
+    if(!example) updateExample()
+    if(!example) return
+    if(ready) {
+      renderModel()
+      return
+    }
     loading=true
     openButton.setAttribute('aria-disabled','true')
     note.textContent='Загружаем геометрию деталей'
@@ -128,25 +241,22 @@ export function mountHomePreview(root,base) {
         available=true
       }
       if(!active) return
-      if(!viewer) {
-        viewer=createViewer(canvas,()=>{
-          blocked=true
-          showPoster()
-          openButton.hidden=true
-          controls.hidden=true
-          note.textContent='3D недоступно в этом браузере'
-        })
-        if(blocked) return
-        viewer.setGrid(false)
-        // The page keeps its normal scroll behavior over the model.
-        canvas.addEventListener('wheel',event=>event.stopPropagation(),{capture:true,passive:true})
-        await viewer.ready
-      }
+      viewer=createViewer(canvas,()=>{
+        blocked=true
+        showPoster()
+        note.textContent='3D недоступно в этом браузере. На изображении показана вся модель.'
+      })
+      if(blocked) return
+      viewer.setGrid(false)
+      await viewer.ready
+      ready=true
       renderModel()
     }
     catch {
       available=false
-      note.textContent='Не удалось загрузить детали. Попробуйте ещё раз.'
+      blocked=false
+      showPoster()
+      note.textContent='Не удалось загрузить 3D. На изображении показана вся модель. Попробуйте открыть её снова.'
     }
     finally {
       loading=false
@@ -154,40 +264,79 @@ export function mountHomePreview(root,base) {
     }
   }
 
-  for(const [index,button] of modelButtons.entries()) {
+  for(const button of modelButtons) {
     button.addEventListener('click',()=>{
+      const index=Number(button.dataset.homeModel)
       if(selected===index) return
+      stopAssembly()
       selected=index
-      for(const [position,item] of modelButtons.entries()) item.setAttribute('aria-pressed',String(index===position))
+      step=0
+      for(const item of modelButtons) item.setAttribute('aria-pressed',String(button===item))
       const sample=homeModels[index]
-      counter.textContent=String(index+1).padStart(2,'0')
+      if(counter) counter.textContent=String(index+1).padStart(2,'0')
       name.textContent=sample.name
       style.textContent=sample.style
       showPoster()
-      if(viewer) renderModel()
-      else if(!loading&&!blocked) note.textContent='Выберите постройку и откройте её в 3D'
+      updateExample()
+      if(ready) renderModel()
+      else if(!loading&&!blocked&&example) {
+        if(panel==='instructions') void activate()
+        else note.textContent=posterNote
+      }
     })
   }
 
   for(const button of viewButtons) {
     button.addEventListener('click',()=>{
-      if(view===button.dataset.homeView&&!stages.length) return
+      if(panel==='inventory'&&view===button.dataset.homeView&&!stages.length) return
+      stopAssembly()
+      panel='inventory'
       view=button.dataset.homeView
-      updateView()
+      updatePanels()
       renderModel()
     })
   }
 
+  for(const button of panelButtons) {
+    button.addEventListener('click',()=>{
+      const target=button.dataset.homePanel
+      if(panel===target) {
+        if(panel==='instructions'&&root.dataset.scene!=='live') void activate()
+        return
+      }
+      stopAssembly()
+      panel=target
+      if(panel==='instructions') view='all'
+      updatePanels()
+      if(ready) renderModel()
+      else if(panel==='instructions') void activate()
+    })
+  }
+
+  function moveStep(offset) {
+    const next=step+offset
+    if(panel!=='instructions'||!example||next<0||next>=example.steps.length) return
+    const changeModule=example.steps[next].module!==example.steps[step].module
+    step=next
+    updateStep()
+    renderModel(changeModule)
+  }
+
+  stepPrev?.addEventListener('click',()=>moveStep(-1))
+  stepNext?.addEventListener('click',()=>moveStep(1))
   openButton.addEventListener('click',activate)
   play.addEventListener('click',()=>{
-    if(!model) return
+    if(!ready||!active||!example) return
     if(timer!==undefined) {
+      stopAssembly()
       renderModel()
       return
     }
     if(!stages.length) {
+      const {model}=example
+      panel='inventory'
       view='all'
-      updateView()
+      updatePanels()
       viewer.show(model,{view:'all'})
       viewer.reset('all')
       stages=model.steps.slice(1).flatMap((step,index)=>{
@@ -198,19 +347,31 @@ export function mountHomePreview(root,base) {
       if(stages.at(-1)?.end!==model.parts.length) {
         stages.push({end:model.parts.length,section:'Завершение'})
       }
+      updateView()
     }
     nextStage()
+  })
+  motion.addEventListener('change',()=>{
+    if(!motion.matches||timer===undefined) return
+    clearTimeout(timer)
+    timer=undefined
+    play.textContent='Следующий этап'
   })
   root.querySelector('[data-home-reset]').addEventListener('click',()=>viewer?.reset(view))
   for(const button of root.querySelectorAll('[data-home-zoom]')) {
     button.addEventListener('click',()=>viewer?.zoom(Number(button.dataset.homeZoom)))
   }
+  // The page keeps its normal scroll behavior over the model.
+  canvas.addEventListener('wheel',event=>event.stopPropagation(),{capture:true,passive:true})
+
+  updatePanels()
+  updateExample()
 
   return {
     show() {
       active=true
-      if(viewer) renderModel()
-      else if(available) void activate()
+      if(ready) renderModel()
+      else if(available&&!blocked) void activate()
     },
     hide() {
       active=false
