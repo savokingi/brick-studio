@@ -16,6 +16,7 @@ import {interiorProgram} from './interior-program.js'
 import {roomLayout} from './room-layout.js'
 import {moduleRemoval} from './module-removal.js'
 import {planBay,buildBayCourse,buildStripedAwning,planWindowPiers,buildWindowPier,buildWindowBand} from './shopfronts.js'
+import {buildingCharacter,buildCharacterCornice} from './building-character.js'
 
 export const schemes = {
   cabin:'Шале с крышей до земли',
@@ -266,10 +267,11 @@ function scenePlan({width,depth,type,floors,mode,style,sitePlan,photoRhythm,foun
   if(blueprint) {
     for(const [i,volume] of blueprint.volumes.entries()) {
       const {bounds,...settings}=volume
-      const finishId=design.styleProfile??direction?.facades.find(id=>facadeStyle(id)?.facade===settings.facade)??direction?.facades[0]
+      const character=buildingCharacter(design.buildingCharacters?.[i])
+      const finishId=design.styleProfile??character?.finish??direction?.facades.find(id=>facadeStyle(id)?.facade===settings.facade)??direction?.facades[0]
       const finish=facadeStyle(finishId)
       const plannedRecipe={...recipe,key:null,composition:'axis',facade:finish?.facade??(settings.facade==='plain'?'bays':settings.facade),
-        finish,detail:settings.levels[0].rooms.some(room=>room.fixtures.includes('hotKitchen'))||
+        finish,character,detail:settings.levels[0].rooms.some(room=>room.fixtures.includes('hotKitchen'))||
           design.exteriorDetail&&['home','bakery','restaurant'].includes(settings.type)&&style!=='modern'&&
             !(design.composedInterior&&settings.type==='bakery'&&settings.wingLevels?.[0]?.rooms.some(
               room=>room.fixtures.includes('hotKitchen')))?'chimney':
@@ -410,9 +412,11 @@ function scenePlan({width,depth,type,floors,mode,style,sitePlan,photoRhythm,foun
       house.recipe=scheme==='street'&&!direction?streetRecipe(recipe,i):recipe
       if(photoRhythm) house.recipe={...house.recipe,photoRhythm}
       const nearbyFinishes=design.typeFinish&&i>0&&scheme==='street'?buildingType(house.type)?.finishes:null
-      const houseFinish=nearbyFinishes?facadeStyle(nearbyFinishes[(design.form+i)%nearbyFinishes.length])
-        :mix?facadeStyle(mix[(finishOffset+i)%mix.length]):design.typeFinish&&i>0&&scheme==='street'?null:finish
-      if(houseFinish) house.recipe={...house.recipe,facade:houseFinish.facade,finish:houseFinish}
+      const houseFinishId=nearbyFinishes?nearbyFinishes[(design.form+i)%nearbyFinishes.length]
+        :mix?mix[(finishOffset+i)%mix.length]:design.typeFinish&&i>0&&scheme==='street'?null:design.styleProfile
+      const houseFinish=facadeStyle(houseFinishId)
+      if(houseFinish) house.recipe={...house.recipe,facade:houseFinish.facade,finish:houseFinish,
+        ...(design.characterDetails?{character:buildingCharacter(houseFinishId)}:{})}
       if(design.spacePlan&&!design.referenceDetail&&!requestedFinish&&['garage','fireStation'].includes(house.type)) {
         house.recipe={...house.recipe,facade:'service'}
       }
@@ -553,6 +557,17 @@ export function createAssembly(options,exteriorPlan,exteriorDetail=0) {
     const cell=key(x,y+elevation,z)
     return studs.has(cell)&&!occupancy.has(cell)
   }
+  function clearVolume(x,y,z,w,h,d) {
+    if(reverse) {
+      x=building.bounds.x0+building.bounds.x1-x-w
+      z=building.bounds.z0+building.bounds.z1-z-d
+    }
+    if(x<0||x+w>width||z<0||z+d>depth)return false
+    for(let dx=0;dx<w;dx++) for(let dz=0;dz<d;dz++) for(let dy=0;dy<h;dy++) {
+      if(occupancy.has(key(x+dx,y+elevation+dy,z+dz)))return false
+    }
+    return true
+  }
   function context(next) {
     ({section,module,floor,building,reverse,role,cut,elevation}={section,module,floor,building,reverse,role,cut,elevation,...next})
   }
@@ -633,7 +648,7 @@ export function createAssembly(options,exteriorPlan,exteriorDetail=0) {
       openings.push({building:building.id,floor,face,span:span.span})
     }
   }
-  return {parts,steps,joins,modules,openings,recordWindows,context,step,add,put,strip,deck,addModule,exposedStud,exteriorDetail,clearLedge:exteriorPlan&&clearLedge}
+  return {parts,steps,joins,modules,openings,recordWindows,context,step,add,put,strip,deck,addModule,exposedStud,clearVolume,exteriorDetail,clearLedge:exteriorPlan&&clearLedge}
 }
 
 function entranceOffset(length,design,recipe,side) {
@@ -940,6 +955,7 @@ function shell(a,box,{y,rows,palette,frontDoor=true,doorSide=0,sideDoor=null,rea
   const [wall,trim,frame,,accent,glazing]=palette
   const facade=recipe?.facade
   const finish=recipe?.finish
+  const character=a.exteriorDetail?recipe?.character:undefined
   const {x0,x1,z0,z1}=box
   const w=x1-x0,d=z1-z0
   const sides=[
@@ -972,11 +988,14 @@ function shell(a,box,{y,rows,palette,frontDoor=true,doorSide=0,sideDoor=null,rea
         const sash=a.clearLedge&&extent>=6&&room.light!=='private'
         const glazed=curated&&(facade==='glass'||(facade==='shop'||facade==='ribbons')&&floor===0)&&
           (side.front||room.light==='wide'&&touches)
-        const sizes=rows>=7&&glazed&&facade==='glass'?[6,4,2]:
+        const sizes=character?.windows==='small'?[2]:
+          character?.windows==='paired'&&sash?[2,4]:
+          rows>=7&&glazed&&facade==='glass'?[6,4,2]:
           rows>=7&&glazed&&type==='bakery'&&side.vertical?[4,6,2]:
           rows>=7&&(room.light==='wide'&&primary||glazed)?[6,4,2]:
           (sash||rows>=7&&room.light==='light'&&primary)?[4,2]:[2]
-        const bays=a.clearLedge?Math.max(1,Math.floor(extent/(sizes[0]+4))):1
+        const spacing=character?.windows==='paired'?2:character?.windows==='small'?3:4
+        const bays=a.clearLedge?Math.max(1,Math.floor(extent/(sizes[0]+spacing))):1
         for(let bay=0;bay<bays;bay++) {
           const ideal=start+extent*(bay+0.5)/bays
           for(const span of sizes) {
@@ -984,7 +1003,7 @@ function shell(a,box,{y,rows,palette,frontDoor=true,doorSide=0,sideDoor=null,rea
               .filter(offset=>fits(offset,span)&&(!a.clearLedge||offset>=Math.floor(start)&&offset+span<=Math.ceil(start+extent)))
             const offset=locations.sort((a,b)=>Math.abs(a+span/2-ideal)-Math.abs(b+span/2-ideal))[0]
             if(offset===undefined) continue
-            const shortFrame=sash&&!glazed&&span===4&&(room.light!=='wide'||rows<7)
+            const shortFrame=character?.windows!=='tall'&&sash&&!glazed&&span===4&&(room.light!=='wide'||rows<7)
             const low=shortFrame?2:span>=4?1:room.light==='private'?3:2
             const top=low+(shortFrame?3:span===6?5:span===4?6:room.light==='light'||a.clearLedge&&low+3<=rows?3:2)
             spans.push({offset,span,low,top,curtain:span===6,shortFrame})
@@ -1036,7 +1055,8 @@ function shell(a,box,{y,rows,palette,frontDoor=true,doorSide=0,sideDoor=null,rea
       for(const offset of [0,length-1]) spans.push({offset,span:1,low:1,top:7,post:true})
     }
     spans.sort((a,b)=>a.offset-b.offset)
-    if(a.exteriorDetail>=2&&side.front&&floor===1&&treatment) planBay(a,spans,x,y,z,rows)
+    if(a.exteriorDetail>=2&&side.front&&floor===1&&treatment&&
+      (!character||['bays','shop'].includes(facade))) planBay(a,spans,x,y,z,rows)
     if(a.clearLedge&&floor>0&&side.front&&treatment!=='modern') {
       const windows=spans.filter(o=>!o.door&&!o.post&&!o.passage&&o.span>=2)
       const feature=windows.sort((left,right)=>right.span-left.span||
@@ -1091,6 +1111,7 @@ function shell(a,box,{y,rows,palette,frontDoor=true,doorSide=0,sideDoor=null,rea
       function matches(offset,len,color) {
         if(side.front&&row===rows-1&&len>=2&&a.clearLedge?.(side.x+offset,y+row*3,side.z-1,len,3)) {
           const x=side.x+offset,z=side.z,base=y+row*3
+          if(character) {buildCharacterCornice(a,x,base,z,len,palette,character);return}
           a.strip('plate',x,base,z,len,wall)
           for(let dx=0;dx<len;) {
             const span=[6,4,3,2,1].find(size=>size<=len-dx)
@@ -1101,23 +1122,24 @@ function shell(a,box,{y,rows,palette,frontDoor=true,doorSide=0,sideDoor=null,rea
           a.strip('plate',x,base+2,z,len,trim)
           return
         }
-        if(!a.clearLedge||treatment!=='old'||row===0||row===rows-1||len<=0||facade==='timber') {
+        if(!a.clearLedge||(!character&&treatment!=='old')||row===0||row===rows-1||len<=0||facade==='timber') {
           masonry(offset,len,color)
           return
         }
         const edge=vertical?row%2:1+row%2
         const left=offset===0?Math.min(len,edge):0
         const right=offset+len===length?Math.min(len-left,edge):0
-        masonry(offset,left,trim)
+        const cornerColor=character?.corners==='posts'?frame:character?.corners==='brick'?wall:trim
+        masonry(offset,left,cornerColor)
         masonry(offset+left,len-left-right,color)
-        masonry(offset+len-right,right,trim)
+        masonry(offset+len-right,right,cornerColor)
       }
       const band=side.front&&(finish?.relief==='bands'&&row===3||finish?.relief==='stone'&&row===2)
       const color=band?trim:facade==='timber'&&side.front&&(row===1||row===rows-1)?frame
         :row===0||treatment&&row===rows-1?(treatment==='modern'&&row===0?accent:trim):wall
       for(const gap of gaps) {
         matches(pos,gap.offset-pos,color)
-        if(gap.pier) buildWindowPier(a,gap,side,y+row*3,row,palette,treatment)
+        if(gap.pier) buildWindowPier(a,gap,side,y+row*3,row,palette,treatment,character)
         if(gap.band) buildWindowBand(a,side,gap,y+row*3,wall,trim)
         if(gap.bay) {
           if(curated&&row===gap.low) a.step('Соберите переднюю и боковые рамы эркера')
@@ -1919,7 +1941,7 @@ export function buildScene(options,variant) {
     const base=facade?.palette??swatches[house.style][(design.palette+house.colorIndex)%6]
     const pinned=options.facadeStyle||design.typeFinish||direction&&!options.reference?facade?.palette:
       (design.referenceDetail?layout?.detailPalette:undefined)??layout?.palette??layout?.palettes?.[index%layout.palettes.length]
-    return pinned??(house.recipe?paletteForRecipe(base,house.recipe,design):base)
+    return pinned??(house.recipe&&!house.recipe.character?paletteForRecipe(base,house.recipe,design):base)
   }):null
   const siteUse=buildSite(a,options,plan,design,sets?.map((set,index)=>facadePalette(set,0,plan.houses[index].floors)))
   if(plan.skybridge) buildSkybridge(a,plan.skybridge)

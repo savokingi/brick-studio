@@ -46,7 +46,9 @@ const landmarks=[
   ['gallery','Дом с боковой галереей'],['court','Два крыла у открытого двора'],
   ['corner','Угловой дом с отступом'],['porch','Дом с вынесенным входным крылом'],
   ['terrace','Дом с верхней террасой'],['bridge','Два корпуса с переходом'],
-  ['pavilion','Дом с отдельным павильоном'],['loft','Дом со светом из-под конька']
+  ['pavilion','Дом с отдельным павильоном'],['loft','Дом со светом из-под конька'],
+  ['forecourt','Дом с глубоким парадным двором'],['rear-wing','Дом с задним служебным крылом'],
+  ['staggered','Разновысокие корпуса со смещением'],['side-garden','Узкий дом вдоль бокового сада']
 ]
 
 function program(type){
@@ -130,26 +132,28 @@ function single(options,layout,band,phase){
       yard=rect(2,z0+length+1,usable-2,d-z0-length-2)
       break
     }
-    case 'gallery': {
+    case 'gallery': case 'side-garden': {
       if(!minimum) return
-      const strip=clamp(Math.round(w*(0.53+bias)),8,w-5)
+      const strip=clamp(Math.round(w*((layout==='side-garden'?0.36:0.53)+bias)),8,w-5)
       bounds=rect(1,z0,strip,d-z0-1)
       yard=rect(strip+2,z0,w-strip-3,d-z0-1)
       break
     }
-    case 'corner': case 'porch': case 'court': {
+    case 'corner': case 'porch': case 'court': case 'forecourt': case 'rear-wing': {
       if(!minimum||layout==='court'&&!complex) return
       const annexWidth=clamp(Math.round(w*(0.27+bias)),5,usable-9)
       const annexDepth=clamp(Math.round(d*(0.38+bias)),7,d-z0-1)
-      const setback=layout==='corner'?Math.min(4,Math.floor(d/8)):0
+      const setback=layout==='forecourt'?Math.min(8,Math.floor(d/3)):
+        layout==='corner'?Math.min(4,Math.floor(d/8)):0
       const face=z0+setback
       const deliveryYard=options.type==='bakery'&&layout==='corner'&&d-face>=19?5:1
       const mainDepth=d-face-deliveryYard
       const mainWidth=usable-annexWidth-(layout==='court'?11:0)
       if(mainWidth<8) return
-      const onLeft=layout==='porch'
+      const onLeft=layout==='porch'||layout==='forecourt'
       bounds=rect(onLeft?1+annexWidth:1,face,mainWidth,mainDepth)
-      const offset=layout==='corner'?face-2:layout==='court'?face:z0-1
+      const offset=layout==='rear-wing'?d-annexDepth-1:layout==='forecourt'?z0-1:
+        layout==='corner'?face-2:layout==='court'?face:z0-1
       const wingZ=Math.max(1,offset),wingX=onLeft?1:bounds.x1
       wing=rect(wingX,wingZ,annexWidth,Math.min(d-wingZ-1,annexDepth+setback))
       yard=rect(wingX,wing.z1+1,annexWidth,d-wing.z1-2)
@@ -159,12 +163,14 @@ function single(options,layout,band,phase){
       }
       break
     }
-    case 'bridge': case 'pavilion': {
+    case 'bridge': case 'pavilion': case 'staggered': {
       if(!complex||layout==='bridge'&&(options.floors<2||w<27||d<23)) return
       const gap=3+band
       const left=clamp(Math.round(usable*(0.45+bias)),9,usable-gap-8)
       bounds=rect(1,z0,left,d-z0-3)
-      companion=rect(1+left+gap,z0+(layout==='pavilion'?3:0),usable-left-gap,Math.round((d-z0-4)*(layout==='bridge'?0.95:0.8)))
+      const lead=layout==='staggered'?Math.min(7,Math.floor(d/4)):layout==='pavilion'?3:0
+      companion=rect(1+left+gap,z0+lead,usable-left-gap,
+        Math.min(d-z0-lead-1,Math.round((d-z0-4)*(layout==='bridge'?0.95:layout==='staggered'?0.62:0.8))))
       break
     }
     default: {
@@ -187,7 +193,8 @@ function single(options,layout,band,phase){
   }
   const volumes=[core]
   if(companion) volumes.push(house(companion,options,layout==='bridge'?'terrace':'pavilion',phase,
-    {type:options.type==='home'?'workshop':options.type==='school'?'library':'cafe',floors:layout==='bridge'?2:1}))
+    {type:options.type==='home'?'workshop':options.type==='school'?'library':'cafe',floors:layout==='bridge'?2:
+      layout==='staggered'?Math.max(1,options.floors-1):1}))
   const yards=yard&&width(yard)>=4&&depth(yard)>=4?[yard]:[]
   return {volumes,gardens:yards,scheme:wing?'wing':'house',streetPlan:'',bridge:layout==='bridge'}
 }

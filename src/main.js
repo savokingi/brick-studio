@@ -260,7 +260,7 @@ document.querySelector('#app').innerHTML = `
         </div>
         <div class="iteration-actions" aria-label="Варианты проекта"><button class="subtle" id="shuffle" type="button">Вариация</button><button class="subtle" id="different-architecture" type="button">Другой проект</button><button class="subtle" id="compare-options" type="button">Сравнить</button><button class="bare" id="previous-design" type="button" hidden aria-label="Вернуть предыдущий проект">${icon('rotate',16)}</button></div>
       </div>
-      <div id="viewer">
+      <div class="canvas-header">
         <div class="canvas-caption"><p id="model-meta"></p><a id="model-reference" target="_blank" rel="noopener" hidden></a></div>
         <div class="canvas-toolbar" aria-label="Инструменты камеры">
           <button type="button" id="zoom-in" aria-label="Приблизить" title="Приблизить">${icon('plus',17)}</button>
@@ -268,12 +268,14 @@ document.querySelector('#app').innerHTML = `
           <button type="button" id="reset-camera" aria-label="Сбросить камеру" title="Вписать модель в экран">${icon('rotate',17)}</button>
           <button type="button" id="toggle-grid" aria-pressed="true" aria-label="Сетка рабочей плоскости" title="Сетка рабочей плоскости">${icon('grid',17)}</button>
         </div>
+      </div>
+      <div id="viewer">
         <p id="viewer-error" hidden></p>
         <div id="loading" class="viewer-loading">Загружаем геометрию деталей…</div>
-        <div class="viewport-controls">
-          <div class="floor-fields"><label id="house-field" class="house-field" hidden>Дом <select id="house-view"></select></label><label id="floor-field" class="house-field" hidden>Этаж <select id="floor-view"></select></label></div>
-          <div id="interior-toolbar" class="interior-toolbar" hidden><button id="cutaway" type="button" aria-pressed="true">Разрез</button><button id="show-interior" type="button" aria-controls="interior-details" aria-expanded="false">Что внутри</button></div>
-        </div>
+      </div>
+      <div class="viewport-controls">
+        <div class="floor-fields"><label id="house-field" class="house-field" hidden>Дом <select id="house-view"></select></label><label id="floor-field" class="house-field" hidden>Этаж <select id="floor-view"></select></label></div>
+        <div id="interior-toolbar" class="interior-toolbar" hidden><button id="cutaway" type="button" aria-pressed="true">Разрез</button><button id="show-interior" type="button" aria-controls="interior-details" aria-expanded="false">Что внутри</button></div>
       </div>
       <footer class="preview-footer">
         <div class="model-status"><p id="model-work"></p><span class="camera-hint">Перетащите для вращения · Колесо для масштаба</span></div>
@@ -566,9 +568,8 @@ function showPage(name) {
   if(name==='studio') viewer.activate().then(()=>studioBrand.ready()).catch(()=>studioBrand.ready())
 }
 
-const wideStudio=matchMedia('(min-width: 850px)')
-const compactStudio=matchMedia('(max-width: 760px)')
-let studioPanel=wideStudio.matches?'settings':''
+const compactStudio=matchMedia('(width <= 800px)')
+let studioPanel=compactStudio.matches?'':'settings'
 let panelBeforeInstruction=''
 let referencePage=0, libraryPage=0, stepPartPage=0, lastPartsStep
 const studioPanels={settings:'settings',workshop:'workshop',interior:'interior-details',instructions:'instruction-panel'}
@@ -578,13 +579,11 @@ function showStudioPanel(panel) {
   studioPanel=panel
   $('workspace').dataset.panel=panel
   $('inspector').hidden=!panel
-  document.querySelector('#studio .preview').inert=false
   for(const [key,id] of Object.entries(studioPanels)) $(id).hidden=key!==panel
   for(const [key,id] of Object.entries(panelTriggers)) $(id).setAttribute('aria-expanded',String(key===panel))
   $('show-model').setAttribute('aria-pressed',String(!panel))
 }
 $('show-model').onclick=()=>showStudioPanel('')
-compactStudio.addEventListener('change',()=>showStudioPanel(studioPanel))
 
 function selectSettingsTab(next) {
   for(const button of document.querySelectorAll('[data-settings-tab]')) {
@@ -690,7 +689,8 @@ function sync() {
     modelReference.textContent=model.reference.series+' · '+model.reference.title+' '+model.reference.number
     modelReference.href='https://rebrickable.com/sets/'+model.reference.id+'/'
   }
-  const built=(house)=>[house.shape==='chamfer'?'Стены со скосами':facadeNames[house.recipe?.facade],roofNames[house.roof]].filter(Boolean)
+  const built=(house)=>[house.recipe?.character&&house.recipe.finish?.label,
+    house.shape==='chamfer'?'Стены со скосами':facadeNames[house.recipe?.facade],roofNames[house.roof]].filter(Boolean)
   const techniques=[...new Set([model.direction&&model.finish?.label,...(model.houses??[]).flatMap(built)].filter(Boolean))]
   if(model.parts.some(part=>part.role==='roof'&&part.id==='22385')) techniques.push('Пятиугольная черепица')
   if(model.skybridge) techniques.push('Остеклённый переход')
@@ -767,7 +767,7 @@ function sync() {
   const objects=plans.flatMap(plan=>plan.objects)
   const plan=plans.length>0
   $('interior-toolbar').hidden=!inspecting||!plan
-  if(studioPanel==='interior'&&(!inspecting||!plan)) showStudioPanel(wideStudio.matches?'settings':'')
+  if(studioPanel==='interior'&&(!inspecting||!plan)) showStudioPanel(compactStudio.matches?'':'settings')
   $('cutaway').hidden=view==='plan'||plans.every(plan=>plan.attic)
   $('cutaway').setAttribute('aria-pressed',String(cutaway))
   if(plan) {
@@ -825,7 +825,7 @@ function openModel(next,project) {
   previous = []
   step = null
   lastPartsStep=undefined
-  if(studioPanel==='instructions'||studioPanel==='interior') showStudioPanel(wideStudio.matches?'settings':'')
+  if(studioPanel==='instructions'||studioPanel==='interior') showStudioPanel(compactStudio.matches?'':'settings')
   view = 'all'
   houseView=''
   floorView=1

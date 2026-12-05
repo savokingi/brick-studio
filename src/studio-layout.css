@@ -27,10 +27,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .dark { background: #26343d; }
 .dark:not(:disabled):hover { background: #374c58; }
 
-#studio { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); }
-.studio-bar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 15px; align-items: center; padding: 12px 0; }
 .studio-bar h1, .catalog-heading h1 { font-size: clamp(18px, 2vw, 27px); line-height: 1.05; font-weight: 780; letter-spacing: -.052em; }
-.studio-tools, .studio-actions { display: flex; align-items: center; gap: 6px; }
 .studio-bar button, .studio-menu summary { min-height: 36px; font-size: 12px; }
 .studio-tools .subtle { background: #f7f9fa; border-color: #dbe3e8; color: #46545e; }
 .studio-tools button[aria-expanded=true] { background: #23313a; border-color: #23313a; color: #fff; }
@@ -43,9 +40,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .studio-menu-items button { display: block; width: 100%; text-align: left; padding: 7px 12px; border: 0; background: #fff; border-radius: 6px; }
 .studio-menu-items button:hover { background: #eff3f5; }
 
-.workspace { position: relative; display: grid; min-height: 0; min-width: 0; grid-template-columns: minmax(252px, 294px) minmax(0, 1fr); gap: 12px; }
-.workspace[data-panel=''] { grid-template-columns: minmax(0, 1fr); }
-.workspace > .preview { grid-column: -2 / -1; grid-row: 1; }
 .inspector { min-height: 0; border-radius: 13px; }
 .inspector > aside { height: 100%; min-height: 0; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
 .panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 28px; flex: none; }
@@ -54,7 +48,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .settings-tabs { display: grid; grid-template-columns: repeat(3,minmax(0, 1fr)); flex: none; gap: 3px; padding: 3px; background: #eff3f5; border-radius: 9px; }
 .settings-tabs button { padding: 7px 3px; color: #53646f; background: transparent; border: 1px solid transparent; border-radius: 6px; font-weight: 600; font-size: 12px; }
 .settings-tabs button[aria-selected=true] { color: #24313a; background: #fff; border-color: #e0e7eb; box-shadow: 0 1px 2px #26374510; }
-.settings #generate-form { display: block; min-height: 0; flex: 1; overflow: auto; scrollbar-width: thin; margin-inline: -4px; padding: 3px 4px; }
+.settings #generate-form { display: block; min-height: 0; padding-block: 3px; }
 .settings-fields { display: grid; align-content: start; gap: 12px; }
 .inspector .field, .inspector legend { font-size: 12px; line-height: 1.25; font-weight: 640; }
 .inspector select, .inspector input:not([type=radio]), .reference-filters input, .reference-filters select { height: 34px; font-size: 12px; border-color: #dbe4e9; background-color: #f8fafb; }
@@ -69,15 +63,12 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .settings-status .hint { padding: 0; text-align: left; line-height: 1.35; font-size: 11px; }
 .settings-status button { min-height: 28px; padding: 4px 8px; font-size: 11px; justify-self: start; }
 
-.preview { position: relative; min-height: 0; display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; border-radius: 13px; }
 .preview-title { min-width: 0; padding: 12px 16px 10px; align-items: flex-start; }
 .model-heading { min-width: 0; }
 .preview-title h2 { font-size: clamp(15px, 1.6vw, 24px); letter-spacing: -.05em; line-height: 1.2; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .preview-title p { margin-top: 4px; color: #556772; font-size: 11px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .preview-title #model-techniques { color: #5e6e77; }
-#model-reference { max-width: 100%; vertical-align: top; margin-top: 3px; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #model-parts { font-size: 11px; border: 1px solid #e1e8ed; background: #f4f7f8; padding: 5px 7px; border-radius: 7px; align-self: start; }
-.viewer-tools { min-width: 0; display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 0 15px 8px; }
 .view-controls { position: static; flex-wrap: nowrap; max-width: none; min-width: 0; gap: 2px; box-shadow: none; padding: 3px; border: 0; background: #edf2f4; }
 .view-controls button { font-size: 11px; padding: 6px 9px; white-space: nowrap; gap: 4px; }
 .view-controls button[aria-pressed=true] { color: #24343e; background: #fff; box-shadow: 0 1px 3px #243b4d18; }
@@ -86,12 +77,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 #viewer { height: auto; min-height: 0; background: radial-gradient(ellipse at 47% 27%,#edf3f7,#cbd9e2); border-color: #d9e4eb; }
 #viewer::before { content: ''; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(#718a9c54 0.65px,transparent 0.9px) 0 0/17px 17px; opacity: .44; mask-image: linear-gradient(#0008,#000); }
 #viewer canvas { position: relative; height: 100%; }
-.viewport-controls { position: absolute; bottom: 12px; left: 12px; right: 12px; display: flex; align-items: end; flex-wrap: wrap; gap: 7px; pointer-events: none; }
-.viewport-controls .floor-fields, .viewport-controls .interior-toolbar { position: static; display: flex; flex-wrap: wrap; }
-.viewport-controls .floor-fields:has(> :not([hidden])) { display: flex; }
-.viewport-controls .floor-fields:not(:has(> :not([hidden]))) { display: none; }
-.viewport-controls .interior-toolbar button, .viewport-controls .house-field { min-height: 31px; font-size: 11px; padding: 4px 8px; }
-.viewport-controls .house-field select { height: 27px; font-size: 11px; }
 .generation-notice { position: absolute; top: 12px; left: 12px; max-width: calc(100% - 24px); padding: 7px 10px; font-size: 12px; border: 1px solid #dce6ec; border-radius: 8px; background: #fffffff2; }
 .preview-footer { min-width: 0; display: flex; flex-wrap: nowrap; padding: 8px 13px; gap: 7px; }
 #model-work { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #52646e; font-size: 11px; }
@@ -100,9 +85,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .preview-footer .subtle { background: #f4f7f9; border-color: #e4eaee; }
 .preview-footer .subtle:hover { color: #23323a; background: #e7eef2; }
 #download-model { width: auto; order: 0; }
-.workspace[data-panel=instructions] .preview { grid-template-rows: auto minmax(0, 1fr); }
-.workspace[data-panel=instructions] .preview-footer, .workspace[data-panel=instructions] .view-controls { display: none; }
-.workspace[data-panel=instructions] .viewer-tools { position: absolute; z-index: 2; right: 10px; top: 83px; padding: 0; }
 
 .inspector .chat { gap: 8px; }
 .workshop-options { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 5px 8px; flex: none; }
@@ -198,12 +180,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 @media (max-width: 849px) {
   main { padding-inline: 12px; padding-bottom: 12px; }
   .header-inner { padding-inline: 12px; gap: 6px; padding-block: 0; }
-  .studio-bar { padding-block: 8px; gap: 7px; }
-  .workspace { grid-template-columns: minmax(0,1fr); }
-  .inspector { position: absolute; inset: 0 auto 0 0; width: min(100%,310px); background: #fff; z-index: 3; box-shadow: 8px 0 28px #28424d24; }
-  .workspace[data-panel=instructions] { grid-template-columns: minmax(185px,235px) minmax(0,1fr); }
-  .workspace[data-panel=instructions] .inspector { position: static; width: auto; box-shadow: none; }
-  .workspace[data-panel=instructions] #model-work { display: none; }
 }
 @media (max-width: 619px) {
   .header-inner { min-height: 53px; grid-template-columns: minmax(0,1fr) auto; }
@@ -213,7 +189,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
   .site-header nav button { padding: 6px; font-size: 10px; gap: 4px; }
   .site-header nav button svg { display: none; }
   .header-note, .studio-bar h1 { display: none; }
-  .studio-bar { grid-template-columns: minmax(0,1fr) auto; }
   .studio-bar button, .studio-menu summary { min-height: 34px; padding-inline: 6px; gap: 3px; font-size: 10px; }
   .studio-bar button svg { width: 13px; }
   .studio-actions .primary { padding-inline: 8px; }
@@ -222,20 +197,12 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
   .preview-title { padding: 9px 8px 7px; }
   .preview-title h2 { font-size: 16px; }
   .preview-title p, #model-parts { font-size: 10px; }
-  .viewer-tools { padding: 0 7px 6px; gap: 3px; }
   .view-controls button { font-size: 10px; padding: 6px 5px; }
   .reset { width: 29px; height: 28px; }
   .reset svg { width: 15px; }
   .preview-footer { padding: 6px; }
   .preview-footer .subtle, .preview-footer .dark { padding: 5px 6px; min-height: 31px; font-size: 10px; }
   #model-work { display: none; }
-  .inspector { inset: 0; width: 100%; box-shadow: none; }
-  .inspector .settings-fields { grid-template-columns: repeat(2,minmax(0,1fr)); }
-  #settings-build fieldset { grid-column: 1 / -1; }
-  .workspace[data-panel=instructions] { grid-template-columns: minmax(0,1fr); grid-template-rows: minmax(0,1fr) minmax(0,clamp(162px,37dvh,229px)); gap: 8px; }
-  .workspace[data-panel=instructions] .inspector { grid-row: 2; }
-  .workspace[data-panel=instructions] .viewer-tools { top: 76px; right: 7px; }
-  .inspector .instruction-panel { padding: 8px; gap: 5px; }
   .instruction-title h3 { font-size: 13px; }
   .instruction-selects { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .inspector .step-part-cards { grid-template-columns: repeat(2,minmax(0,1fr)); }
@@ -251,8 +218,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
   .catalog-page .reference-actions { margin-top: 4px; }
 }
 @media (max-height: 650px) {
-  .inspector > aside { padding: 8px; gap: 6px; }
-  .inspector .settings-fields { gap: 6px; }
   .inspector .settings-status { padding-top: 4px; }
   .inspector select, .inspector input:not([type=radio]) { height: 30px; }
   .inspector .segments label { padding-block: 3px; }
@@ -262,22 +227,11 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 @media (max-height: 565px) and (min-width: 620px) {
   main { padding-bottom: 7px; }
   .header-inner { min-height: 45px; }
-  .studio-bar { padding-block: 6px; }
-  .inspector .settings-fields { grid-template-columns: repeat(2,minmax(0,1fr)); }
-  #settings-build fieldset { grid-column: 1 / -1; }
   .preview-title { padding-block: 5px; }
   #model-techniques, #model-reference { max-width: 100%; }
   .catalog-page .reference-card .gallery-art { height: 20vh; }
 }
 @media (max-height: 460px) and (min-width: 620px) {
-  .workspace[data-panel=settings] .inspector { position: absolute; inset: 0 auto 0 0; width: min(470px,100%); z-index: 3; }
-  .workspace[data-panel=settings] { grid-template-columns: minmax(0,1fr); }
-  .inspector #settings-build { grid-template-columns: repeat(4,minmax(0,1fr)); }
-  #settings-build .mode-group { grid-column: span 3; }
-  #settings-build .mode-group .segments { grid-template-columns: repeat(4,minmax(0,1fr)); }
-  #settings-build .mode-group svg { display: none; }
-  #settings-build .lot-dimensions { grid-column: span 2; }
-  .inspector #settings-style, .inspector #settings-parts { grid-template-columns: repeat(3,minmax(0,1fr)); }
   .catalog-page .reference-card { display: grid; grid-template-columns: minmax(55px,32%) minmax(0,1fr); }
   .catalog-page .reference-card .gallery-art { height: 100%; }
   .catalog-page .reference-card .gallery-content { padding: 7px; }
@@ -288,8 +242,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 @media (max-width: 365px) {
   main { padding-inline: 6px; }
   .header-inner { padding-inline: 7px; }
-  .studio-tools, .studio-actions { gap: 3px; }
-  .studio-bar { gap: 3px; }
   .studio-tools button { padding-inline: 4px; }
   .view-controls button { padding-inline: 4px; }
 }

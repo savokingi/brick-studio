@@ -104,6 +104,62 @@ test('architectural variation and imported projects keep their plan, openings an
   assert.deepEqual(include(first),include(variation))
   assert.equal(first.steps.at(-1).title,variation.steps.at(-1).title)
 })
+
+test('new projects cycle architectural finishes and give street neighbours their own character',()=>{
+  const history=[],options={width:32,depth:32,mode:'solo',type:'home',floors:2}
+  for(let seed=1;seed<=12;seed++) {
+    const model=newArchitecturalModel(options,history,{nextSeed:()=>seed})
+    assert.ok(!history.some(previous=>previous.design.buildingCharacters[0]===model.variant.design.buildingCharacters[0]))
+    history.push(model.variant)
+    checkStructure(model)
+  }
+  const street=newArchitecturalModel({...options,width:48,depth:48,mode:'street'},[],{nextSeed:()=>19})
+  assert.equal(new Set(street.variant.design.buildingCharacters).size,street.houses.length)
+  checkStructure(street)
+  const directed=newArchitecturalModel({...options,direction:'alpine-village'},[],{nextSeed:()=>13})
+  assert.ok(directed.variant.design.buildingCharacters.every(id=>architectureDirections['alpine-village'].facades.includes(id)))
+})
+
+test('all fifty character finishes build real supported details and preserve explicit facade choices',()=>{
+  const options={width:32,depth:32,mode:'solo',type:'home',floors:2}
+  const geometry=new Set()
+  for(const id of Object.keys(facadeStyles)) {
+    const model=newArchitecturalModel({...options,facadeStyle:id},[],{nextSeed:()=>42})
+    assert.ok(model.houses.every(house=>house.recipe.character.id===id))
+    geometry.add(JSON.stringify(model.parts.filter(part=>part.role==='wall').map(part=>[part.id,part.x,part.y,part.z])))
+    checkStructure(model)
+    assert.equal(model.lift.blocked.length,0)
+  }
+  assert.ok(geometry.size>=12,'Facade differences must include geometry, not only colors')
+})
+
+test('character details survive saving and variations retain the exact openings',()=>{
+  const options={width:36,depth:32,mode:'solo',type:'home',floors:3,style:'modern'}
+  const first=newArchitecturalModel(options,[],{nextSeed:()=>12})
+  const saved=readProject(JSON.stringify({format:'kirpichik-project-v1',project:modelSnapshot(first,'Дом с деталями')}))
+  assert.deepEqual(build(saved.options,saved.variant).parts,first.parts)
+  const second=newArchitecturalModel(options,[first.variant],{current:first.variant,intent:'variation',nextSeed:()=>81})
+  assert.deepEqual(second.variant.design.buildingCharacters,first.variant.design.buildingCharacters)
+  const openings=model=>model.parts.filter(p=>p.kind==='door'||p.kind==='window').map(p=>[p.id,p.x,p.y,p.z])
+  assert.deepEqual(openings(first),openings(second))
+  checkStructure(second)
+})
+
+test('roof characters add supported equipment without blocking removable modules or a part budget',()=>{
+  const first=newArchitecturalModel({width:32,depth:32,mode:'solo',type:'home',floors:2,style:'modern'},[],{nextSeed:()=>2})
+  const blueprint={...first.blueprint,volumes:first.blueprint.volumes.map(volume=>({...volume,roof:'terrace'}))}
+  for(const [id,title] of [['cullen','перголу'],['bauhaus','солнечные панели'],['eco','озеленения'],['industrial','вентиляционные блоки']]) {
+    const variant={...first.variant,design:{...first.variant.design,blueprint,
+      buildingCharacters:blueprint.volumes.map(()=>id)}}
+    const model=build(first.options,variant)
+    assert.ok(model.steps.some(step=>step.title.includes(title)),'Missing roof equipment for '+id)
+    assert.equal(model.lift.blocked.length,0)
+    checkStructure(model)
+  }
+  const limited=newArchitecturalModel({width:16,depth:16,type:'home',floors:1,partLimit:650},[],{nextSeed:()=>7})
+  assert.ok(limited.parts.length<=650)
+  checkStructure(limited)
+})
 test('shop emblems sit above the entrance on plates anchored inside the facade',()=>{
   for(const [type,id] of [['cafe','3899'],['bakery','1126']]) {
     const options={width:32,depth:28,type,style:'old',floors:2}

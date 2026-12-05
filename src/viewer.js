@@ -167,7 +167,13 @@ export function createViewer(element,onError,onPick,{onProgress}={}) {
       renderer.render(scene,camera)
     })
   }
-  controls.addEventListener('change',render)
+  let fittingView=mode, interacting=false
+  controls.addEventListener('start',()=>{interacting=true})
+  controls.addEventListener('end',()=>{interacting=false})
+  controls.addEventListener('change',()=>{
+    if(interacting) fittingView=null
+    render()
+  })
   let down=null
   renderer.domElement.addEventListener('pointerdown',event=>{
     down=event.button===0?{x:event.clientX,y:event.clientY}:null
@@ -241,18 +247,19 @@ export function createViewer(element,onError,onPick,{onProgress}={}) {
     }
     controls.target.copy(center)
     controls.update()
+    fittingView=view
     render()
   }
-  let measured=false
   const resize=()=>{
     const w=element.clientWidth,h=element.clientHeight
     if(!w||!h) return
     renderer.setSize(w,h,false)
-    camera.aspect=w/h
-    camera.updateProjectionMatrix()
-    // Panel changes keep the user's orbit and zoom; only the initial layout fits.
-    if(!measured&&model) reset()
-    measured=true
+    const aspect=w/h
+    if(camera.aspect!==aspect) {
+      camera.aspect=aspect
+      camera.updateProjectionMatrix()
+      if(fittingView!==null&&model) reset(fittingView)
+    }
     render()
   }
   new ResizeObserver(resize).observe(element)
@@ -346,6 +353,7 @@ export function createViewer(element,onError,onPick,{onProgress}={}) {
     return canvas.toDataURL('image/webp',0.82)
   }
   function zoom(factor) {
+    fittingView=null
     const offset=camera.position.clone().sub(controls.target)
     const distance=THREE.MathUtils.clamp(offset.length()*factor,controls.minDistance,controls.maxDistance)
     camera.position.copy(controls.target).add(offset.setLength(distance))

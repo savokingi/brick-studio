@@ -18,6 +18,7 @@ import {rankedStockFamilies,stockPlanner} from './stock-structures.js'
 import {validateSitePlan} from './site-plan.js'
 import {buildingType,types} from './building-types.js'
 import {architecturalPlans} from './architectural-plan.js'
+import {chooseBuildingCharacters} from './building-character.js'
 import {selectedFixtureCommand,workshopCommands} from './workshop.js'
 import {fixturePin,roomAt,roomPresets} from './room-layout.js'
 export {colors,types}
@@ -272,6 +273,7 @@ export function newSceneVariant(options,history=[],{current,intent='generate',co
       : ''
     const form=Math.floor(rng()*24)
     const design={...parameters(options,seed),scheme,streetPlan,reference:reference?.number,form,exteriorDetail:2}
+    if(!pinned) design.characterDetails=1
     if(composedInterior) design.composedInterior=true
     if(direction) design.direction=options.direction
     if(layout&&scheme===preferred) design.referenceLayout=pinned.number
@@ -421,6 +423,8 @@ export function newArchitecturalModel(rawOptions,history=[],{current,intent='gen
       layout:plan.volumes[0].entry<0.5?1:0,stairChoice:plan.layout==='gallery'?'straight':plan.layout==='court'?'turn':undefined,
       exteriorDetail:2,spacePlan:1,atticPlan:1,composedInterior:true,interiorPlan:options.width*options.depth>=480?1:0,
       blueprint:{...plan,key}}
+    design.buildingCharacters=previousPlan?last.design.buildingCharacters:
+      chooseBuildingCharacters(options,plan.volumes.length,seed,past.map(variant=>variant.design.buildingCharacters))
     if(options.direction) design.direction=options.direction
     if(options.facadeStyle) design.styleProfile=options.facadeStyle
     if(previousPlan) design.palette=(last.design.palette+1)%6

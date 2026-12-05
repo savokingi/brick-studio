@@ -1,3 +1,5 @@
+import {buildCharacterRoof} from './building-character.js'
+
 const box=(x0,z0,x1,z1)=>({x0,z0,x1,z1})
 
 function cap(a,b,y,color) {
@@ -374,6 +376,8 @@ export function buildReferenceRoof(a,house,y,palette,design,gable) {
     terrace(a,b,y,palette,detail)
   }
   if(peak&&detail==='chimney') chimney(a,peak.x,peak.y,peak.z,trim,peak.rotation)
+  if(design.exteriorDetail) buildCharacterRoof(a,{...b,roof:kind},y,palette,house.recipe.character,
+    detail==='chimney'?null:peak)
   if(design.exteriorDetail&&['terrace','flat','lantern','monitor','setback'].includes(kind)) {
     a.step('Замостите кровлю вокруг ограждений и светового фонаря')
     for(let z=z0;z<z1;z++) for(let x=x0;x<x1;) {

@@ -89,7 +89,7 @@ export function planWindowPiers(a,side,y,rows) {
   side.spans.sort((a,b)=>a.offset-b.offset)
 }
 
-export function buildWindowPier(a,gap,side,y,row,[wall,trim,frame],style) {
+export function buildWindowPier(a,gap,side,y,row,[wall,trim,frame],style,character) {
   const [x,z]=side.coordinate(gap.offset)
   const fx=x+gap.dx,fz=z+gap.dz
   const rotation=side.front?0:side.back?180:side.left?90:270
@@ -99,6 +99,16 @@ export function buildWindowPier(a,gap,side,y,row,[wall,trim,frame],style) {
     a.add(style==='old'?'20310':'3665',Math.min(x,fx),y,Math.min(z,fz),trim,rotation)
   } else {
     a.put('brick',x,y,z,1,1,wall)
+    if(character) {
+      const kind=character.surround
+      if(kind==='shutters') {
+        a.put('plate',fx,y,fz,1,1,frame)
+        a.put('plate',fx,y+1,fz,1,1,trim)
+        a.put('plate',fx,y+2,fz,1,1,frame)
+      } else a.add(kind==='columns'?'3062b':'3005',fx,y,fz,
+        kind==='timber'||kind==='fins'?frame:kind==='brick'?wall:trim)
+      return
+    }
     const coastal=style==='coastal'
     a.add(coastal||style==='modern'?'3005':'3062b',fx,y,fz,coastal?frame:trim)
   }
