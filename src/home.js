@@ -27,7 +27,7 @@ export function mountHome({onStart,onCollection,onResume}) {
       <div class="home-wrap home-header-row">
         <a class="home-brand" href="#home-title"><img src="${base}brand/kirpichik-app-icon.svg" width="36" height="36" alt=""><span>кирпичик</span></a>
         <nav class="home-nav" aria-label="Разделы главной страницы">
-          <a href="#home-process-title">Пример</a>
+          <a href="#home-process-title">Как устроено</a>
           <a href="#home-features-title">Свои детали</a>
           <a href="#home-faq-title">Вопросы</a>
         </nav>
@@ -37,92 +37,98 @@ export function mountHome({onStart,onCollection,onResume}) {
       </div>
     </header>
     <div role="main">
-      <section class="home-workbench home-wrap" aria-labelledby="home-title">
-        <div class="home-intro">
-          <div class="home-intro-copy">
-            <h1 id="home-title" tabindex="-1">Новый дом из ваших LEGO</h1>
-            <p>Студия подбирает постройку по цветам и количеству деталей в вашей коллекции. Можно начать и без наборов.</p>
-          </div>
-          <div class="home-actions">
-            <button class="home-button home-primary" data-home-action="collection" type="button">${icon('plus')} Добавить наборы</button>
-            <button class="home-button home-secondary" data-home-action="start" type="button">Открыть студию</button>
-          </div>
-        </div>
-        <figure class="home-figure" data-model="bakery" data-scene="poster" aria-labelledby="home-process-title">
-          <figcaption class="home-figure-head">
-            <div class="home-example-name">
-              <h2 class="home-example-title" id="home-process-title" tabindex="-1">Пример проекта</h2>
-              <div class="home-stage-title" aria-live="polite">
-                <strong class="home-model-name">${homeModels[0].name}</strong>
-                <span class="home-model-style">${homeModels[0].style}</span>
-              </div>
+      <div class="home-figure" data-model="bakery" data-scene="poster">
+        <div class="home-showcase">
+          <div class="home-intro">
+            <h1 id="home-title" tabindex="-1"><span>Новый дом</span> <span>из ваших LEGO</span></h1>
+            <p>Кирпичик подбирает постройку по цветам и количеству деталей в ваших наборах.</p>
+            <div class="home-actions">
+              <button class="home-button home-primary" data-home-action="collection" type="button">Добавить наборы ${icon('plus')}</button>
+              <button class="home-button home-secondary" data-home-action="start" type="button">Открыть студию ${icon('arrow')}</button>
             </div>
-            <div class="home-stage-tools">
-              <button class="home-button home-open-scene" type="button">${icon('cube')} Открыть в 3D</button>
-              <div class="home-scene-controls" hidden>
-                <div class="home-view-selector" role="group" aria-label="Вид модели">
-                  <button type="button" data-home-view="all" aria-pressed="true" aria-label="Модель в сборе">В сборе</button>
-                  <button type="button" data-home-view="exploded" aria-pressed="false" aria-label="Разнести этажи">Этажи</button>
-                  <button type="button" data-home-view="plan" aria-pressed="false" aria-label="План первого этажа">План</button>
-                </div>
-                <div class="home-camera" role="group" aria-label="Камера">
-                  <button type="button" data-home-zoom="1.25" aria-label="Отдалить" title="Отдалить">${icon('minus')}</button>
-                  <button type="button" data-home-zoom="0.8" aria-label="Приблизить" title="Приблизить">${icon('plus')}</button>
-                  <button type="button" data-home-reset aria-label="Сбросить ракурс" title="Сбросить ракурс">${icon('reset')}</button>
-                </div>
-              </div>
-              <button type="button" class="home-button home-play" hidden>Показать сборку</button>
-            </div>
-          </figcaption>
-          <div class="home-model-picker" role="group" aria-label="Примеры построек">
-            ${homeModels.map((sample,index)=>`
-              <button type="button" data-home-model="${index}" aria-pressed="${index===0}">
-                <img src="${base+sample.poster}" width="56" height="48" alt="">
-                <span>${sample.name}</span>
-              </button>`).join('')}
-          </div>
-          <div class="home-panel-selector" role="group" aria-label="Данные примера">
-            <button type="button" data-home-panel="inventory" aria-pressed="true" aria-controls="home-example-inventory">Детали</button>
-            <button type="button" data-home-panel="instructions" aria-pressed="false" aria-controls="home-example-instructions">Шаг сборки</button>
           </div>
           <div class="home-viewbox">
             <div class="home-stage">
               <img class="home-poster" src="${base+homeModels[0].poster}" width="1024" height="768" alt="Изображение модели «${homeModels[0].name}»" fetchpriority="high">
               <div class="home-canvas"></div>
             </div>
-            <p class="home-preview-note" role="status">Откройте 3D, чтобы повернуть модель или посмотреть этажи</p>
           </div>
-          <div class="home-inspector">
-            <section id="home-example-inventory" data-home-content="inventory" aria-labelledby="home-inventory-heading">
-              <div class="home-panel-heading">
-                <h3 id="home-inventory-heading">Детали примера</h3>
-                <p>Наличие таких деталей проверяется по вашей коллекции в студии.</p>
-                <dl class="home-inventory-stats">
-                  <div><dd data-home-total></dd><dt>деталей</dt></div>
-                  <div><dd data-home-shapes></dd><dt>видов</dt></div>
-                </dl>
+          <div class="home-toolbar">
+            <div class="home-wrap home-toolbar-row">
+              <div class="home-model-picker" role="group" aria-label="Примеры построек">
+                ${homeModels.map((sample,index)=>`
+                  <button type="button" data-home-model="${index}" aria-pressed="${index===0}">
+                    <img src="${base+sample.poster}" width="56" height="48" alt="">
+                    <span>${sample.name}</span>
+                  </button>`).join('')}
               </div>
-              <ul data-home-inventory class="home-part-list" role="list"></ul>
-              <p class="home-inventory-note" data-home-inventory-note>Загружаем состав примера</p>
-            </section>
-            <section id="home-example-instructions" data-home-content="instructions" aria-label="Текущий шаг сборки" hidden>
-              <div class="home-panel-heading home-step-heading">
-                <div class="home-step-meta" aria-live="polite"><span data-home-step-index></span><h3 data-home-step-title></h3></div>
-                <div class="home-step-controls" role="group" aria-label="Переключение шагов сборки">
-                  <button type="button" class="home-button home-step-nav-button" data-home-step-prev aria-label="Предыдущий шаг" title="Предыдущий шаг">${icon('prev')}</button>
-                  <button type="button" class="home-button home-step-nav-button" data-home-step-next aria-label="Следующий шаг" title="Следующий шаг">${icon('next')}</button>
+              <div class="home-stage-title" aria-live="polite">
+                <strong class="home-model-name">${homeModels[0].name}</strong>
+                <span class="home-model-style">${homeModels[0].style}</span>
+              </div>
+              <div class="home-stage-tools">
+                <button class="home-button home-open-scene" type="button">${icon('cube')} Открыть в 3D</button>
+                <div class="home-scene-controls" hidden>
+                  <div class="home-view-selector" role="group" aria-label="Вид модели">
+                    <button type="button" data-home-view="all" aria-pressed="true" aria-label="Модель в сборе">В сборе</button>
+                    <button type="button" data-home-view="exploded" aria-pressed="false" aria-label="Разнести этажи">Этажи</button>
+                    <button type="button" data-home-view="plan" aria-pressed="false" aria-label="План первого этажа">План</button>
+                  </div>
+                  <div class="home-camera" role="group" aria-label="Камера">
+                    <button type="button" data-home-zoom="1.25" aria-label="Отдалить" title="Отдалить">${icon('minus')}</button>
+                    <button type="button" data-home-zoom="0.8" aria-label="Приблизить" title="Приблизить">${icon('plus')}</button>
+                    <button type="button" data-home-reset aria-label="Сбросить ракурс" title="Сбросить ракурс">${icon('reset')}</button>
+                  </div>
+                </div>
+                <button type="button" class="home-button home-play" hidden>Показать сборку</button>
+              </div>
+              <p class="home-preview-note" role="status">Выберите постройку и откройте её в 3D</p>
+            </div>
+          </div>
+          <section class="home-detail-section" aria-labelledby="home-process-title">
+            <div class="home-wrap home-detail-layout">
+              <div class="home-detail-copy">
+                <h2 id="home-process-title" tabindex="-1">Детали и сборка</h2>
+                <p>В инструкции детали каждого шага подсвечиваются на модели.</p>
+              </div>
+              <div class="home-detail-sheet">
+                <div class="home-panel-selector" role="group" aria-label="Данные примера">
+                  <button type="button" data-home-panel="inventory" aria-pressed="true" aria-controls="home-example-inventory">Детали</button>
+                  <button type="button" data-home-panel="instructions" aria-pressed="false" aria-controls="home-example-instructions">Шаги сборки</button>
+                </div>
+                <div class="home-inspector">
+                  <section id="home-example-inventory" data-home-content="inventory" aria-labelledby="home-inventory-heading">
+                    <div class="home-panel-heading">
+                      <h3 id="home-inventory-heading">Детали примера</h3>
+                      <dl class="home-inventory-stats">
+                        <div><dd data-home-total></dd><dt>деталей</dt></div>
+                        <div><dd data-home-shapes></dd><dt>видов</dt></div>
+                      </dl>
+                    </div>
+                    <ul data-home-inventory class="home-part-list" role="list"></ul>
+                    <p class="home-inventory-note" data-home-inventory-note>Загружаем состав примера</p>
+                  </section>
+                  <section id="home-example-instructions" data-home-content="instructions" aria-label="Текущий шаг сборки" hidden>
+                    <div class="home-panel-heading home-step-heading">
+                      <div class="home-step-meta" aria-live="polite"><span data-home-step-index></span><h3 data-home-step-title></h3></div>
+                      <div class="home-step-controls" role="group" aria-label="Переключение шагов сборки">
+                        <button type="button" class="home-button home-step-nav-button" data-home-step-prev aria-label="Предыдущий шаг" title="Предыдущий шаг">${icon('prev')}</button>
+                        <button type="button" class="home-button home-step-nav-button" data-home-step-next aria-label="Следующий шаг" title="Следующий шаг">${icon('next')}</button>
+                      </div>
+                    </div>
+                    <ul data-home-step-parts class="home-part-list" role="list"></ul>
+                  </section>
                 </div>
               </div>
-              <ul data-home-step-parts class="home-part-list" role="list"></ul>
-            </section>
-          </div>
-        </figure>
-      </section>
+            </div>
+          </section>
+        </div>
+      </div>
       <section class="home-stock home-wrap" aria-labelledby="home-features-title">
-        <h2 id="home-features-title" tabindex="-1">Постройка из вашей коллекции</h2>
+        <h2 id="home-features-title" tabindex="-1">Что есть в ваших коробках?</h2>
         <div class="home-stock-copy">
-          <p>Добавьте наборы по номеру или ссылке, а отдельные детали загрузите из CSV. В студии выберите «Только мои детали». Запас определит размер, форму и цвета постройки.</p>
-          <p>Чтобы сохранить размер участка, выберите «Сохранить размер участка». Студия покажет, каких деталей не хватает.</p>
+          <p>Добавьте наборы по номеру или ссылке либо загрузите список отдельных деталей из CSV.</p>
+          <p>В режиме «Только мои детали» студия подберёт размер, форму и цвета под ваш запас. Если размер участка уже задан, включите «Сохранить размер участка» и проверьте список недостающих деталей.</p>
         </div>
       </section>
       <section class="home-faq home-wrap" aria-labelledby="home-faq-title">
@@ -138,8 +144,8 @@ export function mountHome({onStart,onCollection,onResume}) {
     </div>
     <footer class="home-footer">
       <div class="home-wrap home-footer-row">
-        <a class="home-brand" href="#home-title"><img src="${base}brand/kirpichik-app-icon.svg" width="32" height="32" alt="">кирпичик</a>
         <a class="home-back-top" href="#home-title">К началу ${icon('arrowUp')}</a>
+        <a class="home-footer-wordmark" href="#home-title">кирпичик</a>
       </div>
     </footer>`
   app.before(home)
