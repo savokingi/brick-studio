@@ -425,7 +425,7 @@
   margin: 0;
   padding: 0 16px;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-y: auto;
   scrollbar-color: var(--border-control) transparent;
   scrollbar-width: thin;
   list-style: none;
