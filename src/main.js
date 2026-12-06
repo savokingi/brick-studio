@@ -8,6 +8,7 @@ import {buildingTypes} from './building-types.js'
 import {baseplateColors,baseplateSizes,foundationDescription,ownedBaseplate} from './foundations.js'
 import { createDeferredViewer as createViewer } from './viewer.js'
 import {mountHome} from './home.js'
+import {mountMobileStudio} from './mobile-studio.js'
 import {mountVisualPickers} from './visual-picker.js'
 import {generateProject} from './generation-service.js'
 import {createGenerationClient} from './generation-client.js'
@@ -17,6 +18,7 @@ import './style.css'
 import './studio-layout.css'
 import './design-system.css'
 import './product.css'
+import './mobile-studio.css'
 import { mountStudioBrand } from './studio-brand.js'
 import {download,exportLDraw,exportInventory} from './export.js'
 import {compareStock,lookupSet,ownedStock,parseOwnedInventory,parseSetLink,stockSignature,tuneToStock} from './collection.js'
@@ -565,6 +567,7 @@ function showPage(name) {
   }
   if (name === 'references') references()
   if (name === 'library') showLibrary()
+  mobileStudio.setLayout()
   if(name==='studio') viewer.activate().then(()=>studioBrand.ready()).catch(()=>studioBrand.ready())
 }
 
@@ -576,13 +579,19 @@ const studioPanels={settings:'settings',workshop:'workshop',interior:'interior-d
 const panelTriggers={settings:'show-settings',workshop:'show-workshop',interior:'show-interior'}
 
 function showStudioPanel(panel) {
+  const previous=studioPanel
   studioPanel=panel
   $('workspace').dataset.panel=panel
   $('inspector').hidden=!panel
   for(const [key,id] of Object.entries(studioPanels)) $(id).hidden=key!==panel
   for(const [key,id] of Object.entries(panelTriggers)) $(id).setAttribute('aria-expanded',String(key===panel))
   $('show-model').setAttribute('aria-pressed',String(!panel))
+  mobileStudio.showPanel(panel,previous)
 }
+const mobileStudio=mountMobileStudio(document.querySelector('#app'),compactStudio,icon,()=>{
+  selectSettingsTab('build')
+  showStudioPanel('settings')
+})
 $('show-model').onclick=()=>showStudioPanel('')
 
 function selectSettingsTab(next) {
@@ -617,7 +626,7 @@ const studioMenu=$('studio-menu')
 studioMenu.addEventListener('click',event=>{if(event.target.closest('button')) studioMenu.open=false})
 document.addEventListener('pointerdown',event=>{if(studioMenu.open&&!studioMenu.contains(event.target)) studioMenu.open=false})
 document.addEventListener('keydown',event=>{
-  if(event.key!=='Escape'||document.querySelector('dialog[open]')||$('studio').hidden) return
+  if(event.key!=='Escape'||event.defaultPrevented||document.querySelector('dialog[open], #mobile-view-options:popover-open')||$('studio').hidden) return
   if(studioMenu.open) {studioMenu.open=false;studioMenu.querySelector('summary').focus();return}
   if(studioPanel==='instructions') $('close-instructions').click()
   else if(studioPanel) $(studioPanels[studioPanel]).querySelector('[data-close-panel]')?.click()
@@ -712,13 +721,16 @@ function sync() {
   $('open-instructions').hidden = step !== null
   $('show-steps').hidden=step===null
   const project=library.find(item=>item.id===activeProject)
-  $('open-instructions').innerHTML=icon('book',16)+(project?.status==='building'?' Продолжить':' Сборка')
+  const continuing=project?.status==='building'
+  $('open-instructions').innerHTML=icon('book',16)+'<span class="desktop-assembly-label">'+(continuing?'Продолжить':'Сборка')+'</span><span class="mobile-assembly-label"></span>'
   $('edit-preview').hidden=!pending
   const shownModel=pending?.model??model
   const housePlans=shownModel.interiors?.filter(plan=>!houseView||!street||plan.building===houseView)??[]
   const upperFloors=[...new Set(housePlans.filter(plan=>plan.floor>0).map(plan=>plan.floor))].sort((a,b)=>a-b)
   if(view==='upper'&&!upperFloors.length) view='ground'
   $('workspace-mode').textContent=step!==null?'Пошаговая сборка':{all:'3D-просмотр',plan:'План этажа',ground:'Первый этаж',upper:'Этажи',exploded:'Модули'}[view]
+  mobileStudio.update({name:$('model-title').textContent,type:street?'Улица':types[options.type],dimensions,
+    parts:shownModel.parts.length,mode:{all:'3D',plan:'План',ground:'1-й этаж',upper:'Этажи',exploded:'Модули'}[view],continuing})
   const floorChoices=view==='plan'?[0,...upperFloors]:upperFloors
   if(!floorChoices.includes(floorView)) floorView=floorChoices[0]??1
   for (const button of document.querySelectorAll('[data-view]')) {
@@ -881,13 +893,15 @@ async function requestGeneration(options,intent='generate',override={}) {
   if(generationQueued) return
   generationQueued=true
   const finish = studioBrand.beginBuild()
+  const settingsSubmit=$('settings').querySelector('.settings-actions button[type="submit"]')
+  if(compactStudio.matches) settingsSubmit.disabled=true
   $('generation-progress').hidden=false
   $('project-feedback').hidden=true
   try {
     const result=await generationClient.run(generationPayload(options,histories[historyKey(options)]??[],intent,override),
       {onStage:stage=>{$('generation-stage').textContent=stageNames[stage]??'Подбираем проект'}})
     generate(options,intent,result)
-    if(compactStudio.matches) showStudioPanel('')
+    if(compactStudio.matches&&$('project-feedback').dataset.kind!=='error') showStudioPanel('')
   } catch(error) {
     if(error.name==='AbortError') toast('Подбор остановлен. Текущий проект сохранён.')
     else {
@@ -899,7 +913,7 @@ async function requestGeneration(options,intent='generate',override={}) {
     }
   } finally {
     $('generation-progress').hidden=true
-    finish(()=>{generationQueued=false})
+    finish(()=>{generationQueued=false;settingsSubmit.disabled=false})
   }
 }
 $('cancel-generation').onclick=()=>generationClient.cancel()
@@ -1438,7 +1452,7 @@ $('close-instructions').onclick = () => {
   showStudioPanel(panelBeforeInstruction)
   sync()
   viewer.reset(view)
-  $('open-instructions').focus()
+  $('open-instructions').focus({preventScroll:compactStudio.matches})
 }
 function navigateStep(index) {
   step=Math.max(0,Math.min(index,instructions.length-1))
@@ -2169,7 +2183,7 @@ const current=read('brick-current-v2',null)
 visualPickers=mountVisualPickers(form)
 form.addEventListener('change',()=>visualPickers.refresh())
 home=mountHome({
-  onStart:()=>{showPage('studio');showStudioPanel('settings');selectSettingsTab('build')},
+  onStart:()=>{showPage('studio');showStudioPanel(compactStudio.matches?'':'settings');selectSettingsTab('build')},
   onCollection:()=>{showPage('collection');if(!owned.length) $('open-owned-set').click()},
   onResume:()=>{showPage('studio');showStudioPanel('')}
 })
