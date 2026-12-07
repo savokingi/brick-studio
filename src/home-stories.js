@@ -1,6 +1,44 @@
 import './home-stories.css'
 import {createHomeModel,homeModels} from './home-preview.js'
 
+// Each placement sets the horizontal centre, foot and width as percentages.
+// Houses in the foreground come last so they cover the far roofs naturally.
+const cityPlacements=[
+  {wide:[56,47,17], narrow:[2,34,27]},
+  {wide:[66,40,18], narrow:[17,30,26]},
+  {wide:[76,46,15], narrow:[32,35,22]},
+  {wide:[84,37,19], narrow:[46,28,25]},
+  {wide:[95,40,18], narrow:[63,34,24]},
+  {wide:[103,32,17],narrow:[79,31,26]},
+  {wide:[106,58,22],narrow:[97,37,24]},
+  {wide:[0,80,19],  narrow:[-1,62,28]},
+  {wide:[13,73,20], narrow:[13,57,25]},
+  {wide:[25,79,22], narrow:[27,64,28]},
+  {wide:[38,72,21], narrow:[42,59,25]},
+  {wide:[51,69,23], narrow:[56,63,29]},
+  {wide:[64,64,21], narrow:[69,55,26]},
+  {wide:[76,68,24], narrow:[82,61,28]},
+  {wide:[92,62,26], narrow:[99,58,27]},
+  {wide:[-4,100,24],narrow:[-4,95,31]},
+  {wide:[8,104,23], narrow:[9,94,30]},
+  {wide:[21,99,24], narrow:[22,98,28]},
+  {wide:[34,94,23], narrow:[34,87,29]},
+  {wide:[48,101,25],narrow:[46,96,31]},
+  {wide:[61,103,23],narrow:[59,100,29]},
+  {wide:[74,96,26], narrow:[72,90,30]},
+  {wide:[87,101,24],narrow:[86,99,29]},
+  {wide:[102,96,24],narrow:[100,90,32]}
+]
+
+function cityPanorama(base) {
+  return cityPlacements.map(({wide:[x,foot,width],narrow:[mobileX,mobileFoot,mobileWidth]},index)=>{
+    const number=String(index+1).padStart(2,'0')
+    return `<img src="${base}brand/city/house-${number}.webp" width="768" height="576" alt=""
+      loading="lazy" decoding="async" style="--city-x:${x}%;--city-foot:${foot}%;--city-width:${width}%;
+      --city-mobile-x:${mobileX}%;--city-mobile-foot:${mobileFoot}%;--city-mobile-width:${mobileWidth}%">`
+  }).join('')
+}
+
 export function homeStories(base) {
   return `
     <section class="home-inside" aria-labelledby="home-inside-title">
@@ -22,23 +60,12 @@ export function homeStories(base) {
       </div>
     </section>
     <section class="home-street" aria-labelledby="home-street-title">
-      <div class="home-wrap">
-        <div class="home-street-intro">
-          <h2 id="home-street-title" tabindex="-1">Один участок.<br>Тысячи домов.</h2>
-          <div class="home-street-copy">
-            <p>Форма, фасад, крыша и планировка складываются в тысячи разных построек. Кирпичик создаёт новый вариант под ваши настройки и детали.</p>
-            <p>Здесь — три примера на участке <strong>24 × 24 пина</strong>. У каждого свой силуэт и жизнь внутри.</p>
-            <button type="button" class="home-button home-street-start" data-home-action="start">Создать свою постройку <span aria-hidden="true">↗</span></button>
-          </div>
-        </div>
-        <div class="home-street-models">
-          ${homeModels.map(sample=>`
-            <figure class="home-street-model">
-              <img src="${base+sample.poster}" width="1280" height="960" alt="" loading="lazy" decoding="async">
-              <figcaption><strong>${sample.name}</strong><span>${sample.style}</span></figcaption>
-            </figure>`).join('')}
-        </div>
+      <div class="home-wrap home-street-intro">
+        <h2 id="home-street-title" tabindex="-1">Один участок.<br>Тысячи домов.</h2>
+        <p>Фасады, крыши и планировки дают тысячи уникальных сочетаний. Кирпичик подбирает проект под ваши настройки и детали.</p>
+        <button type="button" class="home-button home-street-start" data-home-action="start">Создать свою постройку <span aria-hidden="true">↗</span></button>
       </div>
+      <div class="home-city-panorama" aria-hidden="true">${cityPanorama(base)}</div>
     </section>`
 }
 
