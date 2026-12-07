@@ -4,15 +4,15 @@ import {createViewer,loadParts} from './viewer.js'
 
 export const homeModels = [
   {
-    name:'Пекарня', style:'Европейская классика', poster:'brand/home-bakery.webp', posterLarge:'brand/home-bakery-large.webp',
+    name:'Пекарня', style:'Европейская классика', poster:'brand/home-bakery.webp?render=1280', posterLarge:'brand/home-bakery-large.webp',
     options:{type:'bakery',facadeStyle:'english-shop',buildingForm:'corner-lot'}, seed:23119
   },
   {
-    name:'Кафе', style:'Ар-деко', poster:'brand/home-cafe.webp', posterLarge:'brand/home-cafe-large.webp',
+    name:'Кафе', style:'Ар-деко', poster:'brand/home-cafe.webp?render=1280', posterLarge:'brand/home-cafe-large.webp',
     options:{type:'cafe',facadeStyle:'art-deco',buildingForm:'upper-monitor'}, seed:62404
   },
   {
-    name:'Жилой дом', style:'Приморская архитектура', poster:'brand/home-house.webp', posterLarge:'brand/home-house-large.webp',
+    name:'Жилой дом', style:'Приморская архитектура', poster:'brand/home-house.webp?render=1280', posterLarge:'brand/home-house-large.webp',
     options:{type:'home',facadeStyle:'chalk-coast',buildingForm:'upper-gable'}, seed:82147
   }
 ]
