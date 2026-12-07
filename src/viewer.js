@@ -342,7 +342,7 @@ export function createViewer(element,onError,onPick,{onProgress}={}) {
     }
     render()
   }
-  function capture(width=560,height=440) {
+  function capture(width=560,height=440,quality=0.82) {
     renderer.render(scene,camera)
     const canvas=document.createElement('canvas')
     canvas.width=width
@@ -350,7 +350,7 @@ export function createViewer(element,onError,onPick,{onProgress}={}) {
     const context=canvas.getContext('2d')
     const source=renderer.domElement
     context.drawImage(source,0,0,source.width,source.height,0,0,width,height)
-    return canvas.toDataURL('image/webp',0.82)
+    return canvas.toDataURL('image/webp',quality)
   }
   function zoom(factor) {
     fittingView=null

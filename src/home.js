@@ -1,5 +1,6 @@
 import './home.css'
 import {homeModels,mountHomePreview} from './home-preview.js'
+import {homeStories,mountHomeStories} from './home-stories.js'
 
 const icons = {
   arrow:'<path d="M4 12h15m-6-6 6 6-6 6"/>',
@@ -49,7 +50,7 @@ export function mountHome({onStart,onCollection,onResume}) {
           </div>
           <div class="home-viewbox">
             <div class="home-stage">
-              <img class="home-poster" src="${base+homeModels[0].poster}" width="1024" height="768" alt="Изображение модели «${homeModels[0].name}»" fetchpriority="high">
+              <img class="home-poster" src="${base+homeModels[0].poster}" srcset="${base+homeModels[0].poster} 1280w, ${base+homeModels[0].posterLarge} 2560w" sizes="(min-width: 901px) 88vw, 134vw" width="1280" height="960" alt="Изображение модели «${homeModels[0].name}»" fetchpriority="high">
               <div class="home-canvas"></div>
             </div>
           </div>
@@ -131,6 +132,7 @@ export function mountHome({onStart,onCollection,onResume}) {
           <p>В режиме «Только мои детали» студия подберёт размер, форму и цвета под ваш запас. Если размер участка уже задан, включите «Сохранить размер участка» и проверьте список недостающих деталей.</p>
         </div>
       </section>
+      ${homeStories(base)}
       <section class="home-faq home-wrap" aria-labelledby="home-faq-title">
         <h2 id="home-faq-title" tabindex="-1">Частые вопросы</h2>
         <div class="home-faq-list">
@@ -151,6 +153,7 @@ export function mountHome({onStart,onCollection,onResume}) {
   app.before(home)
 
   const preview=mountHomePreview(home.querySelector('.home-figure'),base)
+  mountHomeStories(home)
   const callbacks={start:onStart,collection:onCollection,resume:onResume}
   for(const button of home.querySelectorAll('[data-home-action]')) {
     button.addEventListener('click',()=>callbacks[button.dataset.homeAction]())
