@@ -128,6 +128,15 @@
 }
 
 #home-screen .home-street-intro strong { white-space: nowrap; }
+#home-screen .home-street-copy p + p { margin-block-start: 16px; }
+#home-screen .home-street-start {
+  margin-block-start: 20px;
+  min-height: 48px;
+  color: var(--home-paper);
+  background: var(--home-ink);
+  border-color: var(--home-ink);
+}
+#home-screen .home-street-start:hover { background: #3a3b30; }
 
 #home-screen .home-street-models {
   display: grid;

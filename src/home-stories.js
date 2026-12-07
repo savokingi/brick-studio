@@ -24,8 +24,12 @@ export function homeStories(base) {
     <section class="home-street" aria-labelledby="home-street-title">
       <div class="home-wrap">
         <div class="home-street-intro">
-          <h2 id="home-street-title" tabindex="-1">Один участок,<br>три адреса</h2>
-          <p>Для каждой модели отвели <strong>24 × 24 пина</strong>. При тех же габаритах меняются силуэт, фасад и то, что происходит внутри.</p>
+          <h2 id="home-street-title" tabindex="-1">Один участок.<br>Тысячи домов.</h2>
+          <div class="home-street-copy">
+            <p>Форма, фасад, крыша и планировка складываются в тысячи разных построек. Кирпичик создаёт новый вариант под ваши настройки и детали.</p>
+            <p>Здесь — три примера на участке <strong>24 × 24 пина</strong>. У каждого свой силуэт и жизнь внутри.</p>
+            <button type="button" class="home-button home-street-start" data-home-action="start">Создать свою постройку <span aria-hidden="true">↗</span></button>
+          </div>
         </div>
         <div class="home-street-models">
           ${homeModels.map(sample=>`

@@ -42,7 +42,7 @@ export function mountHome({onStart,onCollection,onResume}) {
         <div class="home-showcase">
           <div class="home-intro">
             <h1 id="home-title" tabindex="-1"><span>Новый дом</span> <span>из ваших LEGO</span></h1>
-            <p>Кирпичик подбирает постройку по цветам и количеству деталей в ваших наборах.</p>
+            <p>Тысячи уникальных построек. Кирпичик подбирает форму, цвета и размер под детали в ваших наборах.</p>
             <div class="home-actions">
               <button class="home-button home-primary" data-home-action="collection" type="button">Добавить наборы ${icon('plus')}</button>
               <button class="home-button home-secondary" data-home-action="start" type="button">Открыть студию ${icon('arrow')}</button>
